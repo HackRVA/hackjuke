@@ -19,6 +19,10 @@ typedef struct {
     char peer_ip[64];
     char x_forwarded_for[512];
     char x_real_ip[128];
+    int has_xff;
+    int xff_invalid;
+    int has_x_real_ip;
+    int x_real_ip_invalid;
     char *body;
     size_t body_len;
 } http_req_t;

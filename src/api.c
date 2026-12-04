@@ -66,7 +66,15 @@ static int req_can_control(const api_ctx_t *ctx, const http_req_t *req) {
         return 1;
     }
     net_ip_t client_ip;
-    if (net_resolve_client_ip(req->peer_ip, req->x_forwarded_for, req->x_real_ip,
+    const char *xff = NULL;
+    if (req->has_xff) {
+        xff = req->xff_invalid ? "invalid" : req->x_forwarded_for;
+    }
+    const char *xri = NULL;
+    if (req->has_x_real_ip) {
+        xri = req->x_real_ip_invalid ? "invalid" : req->x_real_ip;
+    }
+    if (net_resolve_client_ip(req->peer_ip, xff, xri,
                               &ctx->trusted_proxies, &client_ip) != 0) {
         return 0;
     }

@@ -39,7 +39,9 @@ int net_cidr_list_contains(const net_cidr_list_t *list, const net_ip_t *ip);
 /*
  * Resolve effective client IP from TCP peer IP and optional proxy headers.
  * Only trusts `xff` / `x_real_ip` if `peer_ip_str` matches `trusted_proxies`.
- * Walks `xff` right-to-left and fails closed (-1) on malformed proxy headers.
+ * Walks `xff` right-to-left and fails closed (-1) if headers from a trusted
+ * proxy are missing, malformed, resolve only to trusted proxies, or disagree
+ * between `xff` and `x_real_ip`.
  */
 int net_resolve_client_ip(const char *peer_ip_str, const char *xff, const char *x_real_ip,
                           const net_cidr_list_t *trusted_proxies, net_ip_t *out);

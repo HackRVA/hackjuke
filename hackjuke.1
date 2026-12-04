@@ -103,6 +103,12 @@ May be specified multiple times.
 When evaluating
 .BR X-Forwarded-For ,
 addresses are walked from right to left until the first untrusted hop.
+If a request from a trusted proxy is missing forwarding headers, contains
+malformed or trusted-only addresses, or has conflicting
+.B X-Forwarded-For
+and
+.B X-Real-IP
+values, client resolution fails closed (Spectator Mode).
 .TP
 .BI \-t " threads"
 Number of HTTP worker threads, from

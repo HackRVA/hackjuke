@@ -265,24 +265,41 @@ static int read_request(int fd, http_req_t *req, int *err_status, const char **e
                 memcpy(req->content_type, val, copy);
                 req->content_type[copy] = '\0';
             } else if (klen == 15 && strncasecmp(cur, "X-Forwarded-For", 15) == 0) {
-                size_t cur_len = strlen(req->x_forwarded_for);
-                size_t sep = cur_len > 0 ? 2 : 0;
-                if (cur_len + sep + vlen < sizeof(req->x_forwarded_for)) {
-                    if (sep > 0) {
-                        memcpy(req->x_forwarded_for + cur_len, ", ", 2);
-                        cur_len += 2;
+                req->has_xff = 1;
+                if (!req->xff_invalid) {
+                    if (vlen == 0) {
+                        req->xff_invalid = 1;
+                        req->x_forwarded_for[0] = '\0';
+                    } else {
+                        size_t cur_len = strlen(req->x_forwarded_for);
+                        size_t sep = cur_len > 0 ? 2 : 0;
+                        if (cur_len + sep + vlen < sizeof(req->x_forwarded_for)) {
+                            if (sep > 0) {
+                                memcpy(req->x_forwarded_for + cur_len, ", ", 2);
+                                cur_len += 2;
+                            }
+                            memcpy(req->x_forwarded_for + cur_len, val, vlen);
+                            req->x_forwarded_for[cur_len + vlen] = '\0';
+                        } else {
+                            req->xff_invalid = 1;
+                            req->x_forwarded_for[0] = '\0';
+                        }
                     }
-                    memcpy(req->x_forwarded_for + cur_len, val, vlen);
-                    req->x_forwarded_for[cur_len + vlen] = '\0';
-                } else {
-                    snprintf(req->x_forwarded_for, sizeof(req->x_forwarded_for), "invalid");
                 }
             } else if (klen == 9 && strncasecmp(cur, "X-Real-IP", 9) == 0) {
-                if (vlen < sizeof(req->x_real_ip)) {
-                    memcpy(req->x_real_ip, val, vlen);
-                    req->x_real_ip[vlen] = '\0';
-                } else {
-                    snprintf(req->x_real_ip, sizeof(req->x_real_ip), "invalid");
+                if (req->has_x_real_ip) {
+                    req->x_real_ip_invalid = 1;
+                    req->x_real_ip[0] = '\0';
+                }
+                req->has_x_real_ip = 1;
+                if (!req->x_real_ip_invalid) {
+                    if (vlen > 0 && vlen < sizeof(req->x_real_ip)) {
+                        memcpy(req->x_real_ip, val, vlen);
+                        req->x_real_ip[vlen] = '\0';
+                    } else {
+                        req->x_real_ip_invalid = 1;
+                        req->x_real_ip[0] = '\0';
+                    }
                 }
             }
         }

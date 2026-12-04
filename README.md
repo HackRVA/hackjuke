@@ -53,7 +53,7 @@ Options:
 - `-a <pass>`: MPD password (also supports `password@host` in `$MPD_HOST`)
 - `-c <file>`: Custom CSS theme file served at `/theme.css` (e.g. overriding `:root` CSS variables `--bg`, `--panel`, `--text`, `--accent`, `--danger`)
 - `-L <cidr>`: Allow playback/queue control only from matching CIDR (repeatable; clients outside enter read-only Spectator Mode and receive `403` on `POST /api/*`)
-- `-X <cidr>`: Trust `X-Forwarded-For` / `X-Real-IP` from matching reverse proxy CIDR (repeatable)
+- `-X <cidr>`: Trust `X-Forwarded-For` / `X-Real-IP` from matching reverse proxy CIDR (repeatable; fails closed if headers are missing, malformed, trusted-only, or disagree)
 - `-t <threads>`: HTTP worker thread count, `1..64` (default: `8`)
 - `-h`: Show help
 

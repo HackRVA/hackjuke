@@ -134,6 +134,45 @@ int net_cidr_list_contains(const net_cidr_list_t *list, const net_ip_t *ip) {
     return 0;
 }
 
+static int net_ip_equal(const net_ip_t *a, const net_ip_t *b) {
+    if (!a || !b || a->family != b->family) return 0;
+    size_t len = (a->family == AF_INET) ? 4 : 16;
+    return memcmp(a->addr, b->addr, len) == 0;
+}
+
+static int resolve_xff(const char *xff, const net_cidr_list_t *trusted_proxies, net_ip_t *out) {
+    const char *end = xff + strlen(xff);
+
+    while (end > xff) {
+        const char *comma = end;
+        while (comma > xff && *(comma - 1) != ',') {
+            comma--;
+        }
+
+        size_t tok_len = (size_t)(end - comma);
+        if (tok_len >= 64) return -1;
+
+        char tok[64];
+        memcpy(tok, comma, tok_len);
+        tok[tok_len] = '\0';
+
+        net_ip_t ip;
+        if (net_parse_ip(tok, &ip) != 0) {
+            return -1;
+        }
+
+        if (!net_cidr_list_contains(trusted_proxies, &ip)) {
+            *out = ip;
+            return 0;
+        }
+
+        if (comma == xff) break;
+        end = comma - 1;
+    }
+
+    return -1;
+}
+
 int net_resolve_client_ip(const char *peer_ip_str, const char *xff, const char *x_real_ip,
                           const net_cidr_list_t *trusted_proxies, net_ip_t *out) {
     if (!out) return -1;
@@ -146,49 +185,33 @@ int net_resolve_client_ip(const char *peer_ip_str, const char *xff, const char *
         return 0;
     }
 
-    if (xff && *xff) {
-        const char *end = xff + strlen(xff);
-        net_ip_t resolved;
-        int have_resolved = 0;
+    int have_xff = (xff && *xff);
+    int have_xri = (x_real_ip && *x_real_ip);
+    if (!have_xff && !have_xri) {
+        return -1;
+    }
 
-        while (end > xff) {
-            const char *comma = end;
-            while (comma > xff && *(comma - 1) != ',') {
-                comma--;
-            }
-
-            size_t tok_len = (size_t)(end - comma);
-            if (tok_len >= 64) return -1;
-
-            char tok[64];
-            memcpy(tok, comma, tok_len);
-            tok[tok_len] = '\0';
-
-            net_ip_t ip;
-            if (net_parse_ip(tok, &ip) != 0) {
-                return -1;
-            }
-            resolved = ip;
-            have_resolved = 1;
-
-            if (!net_cidr_list_contains(trusted_proxies, &ip)) {
-                *out = resolved;
-                return 0;
-            }
-
-            if (comma == xff) break;
-            end = comma - 1;
+    net_ip_t xff_ip;
+    if (have_xff) {
+        if (resolve_xff(xff, trusted_proxies, &xff_ip) != 0) {
+            return -1;
         }
-
-        if (!have_resolved) return -1;
-        *out = resolved;
-        return 0;
     }
 
-    if (x_real_ip && *x_real_ip) {
-        return net_parse_ip(x_real_ip, out);
+    net_ip_t xri_ip;
+    if (have_xri) {
+        if (net_parse_ip(x_real_ip, &xri_ip) != 0) {
+            return -1;
+        }
+        if (net_cidr_list_contains(trusted_proxies, &xri_ip)) {
+            return -1;
+        }
     }
 
-    *out = peer_ip;
+    if (have_xff && have_xri && !net_ip_equal(&xff_ip, &xri_ip)) {
+        return -1;
+    }
+
+    *out = have_xff ? xff_ip : xri_ip;
     return 0;
 }

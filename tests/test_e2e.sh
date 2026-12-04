@@ -354,6 +354,50 @@ assert json.loads(sys.argv[1])["can_control"] is True
 PY
 test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Forwarded-For: 192.168.1.50' "$SPEC_BASE/api/stop")" = "200"
 
+# Agreeing X-Forwarded-For and X-Real-IP -> allowed
+AGREE_STATUS="$(curl -sf -H 'X-Forwarded-For: 192.168.1.50' -H 'X-Real-IP: 192.168.1.50' "$SPEC_BASE/api/status")"
+python3 - "$AGREE_STATUS" <<'PY'
+import json, sys
+assert json.loads(sys.argv[1])["can_control"] is True
+PY
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Forwarded-For: 192.168.1.50' -H 'X-Real-IP: 192.168.1.50' "$SPEC_BASE/api/stop")" = "200"
+
+# Conflicting X-Forwarded-For and X-Real-IP -> fail closed (403)
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Forwarded-For: 192.168.1.50' -H 'X-Real-IP: 203.0.113.5' "$SPEC_BASE/api/stop")" = "403"
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Forwarded-For: 203.0.113.5' -H 'X-Real-IP: 192.168.1.50' "$SPEC_BASE/api/stop")" = "403"
+
+# Trusted proxy omitting forwarding headers -> fail closed (403)
+MISSING_STATUS="$(curl -sf "$SPEC_BASE/api/status")"
+python3 - "$MISSING_STATUS" <<'PY'
+import json, sys
+assert json.loads(sys.argv[1])["can_control"] is False
+PY
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$SPEC_BASE/api/stop")" = "403"
+
+# Oversized XFF followed by a second valid XFF header -> latched invalid (403)
+LONG_XFF="$(python3 -c 'print(", ".join(["192.0.2.1"] * 60))')"
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-Forwarded-For: $LONG_XFF" -H 'X-Forwarded-For: 192.168.1.50' "$SPEC_BASE/api/stop")" = "403"
+
+# Duplicate X-Real-IP or oversized X-Real-IP followed by valid X-Real-IP -> fail closed (403)
+LONG_XRI="$(python3 -c 'print("1" * 200)')"
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Real-IP: 203.0.113.5' -H 'X-Real-IP: 192.168.1.50' "$SPEC_BASE/api/stop")" = "403"
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-Real-IP: $LONG_XRI" -H 'X-Real-IP: 192.168.1.50' "$SPEC_BASE/api/stop")" = "403"
+
+kill -TERM "$HJ_PID"
+wait "$HJ_PID"
+HJ_PID=""
+
+# Trusted proxy inside allow_control CIDR omitting headers -> still fails closed (403)
+SELFPROXY_PORT=18084
+"$HACKJUKE_BIN" -b 127.0.0.1 -p "$SELFPROXY_PORT" -H 127.0.0.1 -P "$MPD_PORT" -L 127.0.0.1 -X 127.0.0.1 -t 2 >"$TMPDIR_E2E/hj_selfproxy.log" 2>&1 &
+HJ_PID=$!
+for _ in $(seq 1 40); do
+    if curl -sf "http://127.0.0.1:$SELFPROXY_PORT/api/status" >/dev/null 2>&1; then
+        break
+    fi
+    sleep 0.1
+done
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$SELFPROXY_PORT/api/stop")" = "403"
 kill -TERM "$HJ_PID"
 wait "$HJ_PID"
 HJ_PID=""

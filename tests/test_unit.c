@@ -282,6 +282,30 @@ static void test_net_cidr_and_proxy(void) {
     /* Fail closed on malformed XFF from trusted proxy */
     assert(net_resolve_client_ip("127.0.0.1", "192.168.1.50, garbage", NULL,
                                  &proxies, &ip) == -1);
+
+    /* Both XFF and X-Real-IP agreeing (including spoofed leftmost XFF and v4-mapped IPv6) */
+    assert(net_resolve_client_ip("127.0.0.1", "203.0.113.1, 192.168.1.50, 10.0.0.2",
+                                 "192.168.1.50", &proxies, &ip) == 0);
+    assert(ip.family == lan50.family && memcmp(ip.addr, lan50.addr, 4) == 0);
+
+    assert(net_resolve_client_ip("127.0.0.1", "::ffff:192.168.1.50",
+                                 "192.168.1.50", &proxies, &ip) == 0);
+    assert(ip.family == lan50.family && memcmp(ip.addr, lan50.addr, 4) == 0);
+
+    /* Fail closed when XFF and X-Real-IP disagree */
+    assert(net_resolve_client_ip("127.0.0.1", "192.168.1.50", "203.0.113.5",
+                                 &proxies, &ip) == -1);
+    assert(net_resolve_client_ip("127.0.0.1", "203.0.113.5", "192.168.1.50",
+                                 &proxies, &ip) == -1);
+
+    /* Fail closed when trusted proxy omits forwarding headers */
+    assert(net_resolve_client_ip("127.0.0.1", NULL, NULL, &proxies, &ip) == -1);
+    assert(net_resolve_client_ip("127.0.0.1", "", "", &proxies, &ip) == -1);
+
+    /* Fail closed when headers resolve only to trusted proxies */
+    assert(net_resolve_client_ip("127.0.0.1", "127.0.0.1", NULL, &proxies, &ip) == -1);
+    assert(net_resolve_client_ip("127.0.0.1", "127.0.0.1, 10.0.0.2", NULL, &proxies, &ip) == -1);
+    assert(net_resolve_client_ip("127.0.0.1", NULL, "127.0.0.1", &proxies, &ip) == -1);
 }
 
 static void test_mpd_parse_playlists(void) {
