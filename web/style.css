@@ -376,6 +376,29 @@ body.spectator .lib-file-main {
   gap: 6px;
 }
 
+.search-wrap[hidden] {
+  display: none;
+}
+
+.pane-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tab-btn.active {
+  background: var(--accent-dim);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.crumb-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .search-input {
   background: var(--bg);
   color: var(--text);

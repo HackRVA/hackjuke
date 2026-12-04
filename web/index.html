@@ -100,6 +100,7 @@
             <span id="queue-count" class="count-pill">0</span>
           </div>
           <div class="pane-actions">
+            <button id="btn-save-playlist" class="btn btn-secondary btn-sm" type="button">Save</button>
             <button id="btn-shuffle" class="btn btn-secondary btn-sm" type="button">Shuffle</button>
             <button id="btn-clear" class="btn btn-danger btn-sm" type="button">Clear</button>
           </div>
@@ -110,9 +111,12 @@
       <section class="panel pane">
         <div class="pane-header">
           <div class="pane-title-wrap">
-            <h2>Library</h2>
+            <div class="pane-tabs" role="tablist">
+              <button id="tab-browse" class="btn btn-sm tab-btn active" type="button" role="tab" aria-selected="true">Library</button>
+              <button id="tab-playlists" class="btn btn-sm tab-btn" type="button" role="tab" aria-selected="false">Playlists</button>
+            </div>
           </div>
-          <div class="search-wrap">
+          <div id="search-wrap" class="search-wrap">
             <input id="search-input" class="search-input" type="search" placeholder="Search artist, title, album..." aria-label="Search library">
             <button id="btn-search-clear" class="btn btn-secondary btn-sm" type="button">Clear</button>
           </div>

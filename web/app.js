@@ -8,6 +8,9 @@
     lastPlaylistVer: -1,
     browsePath: "",
     searchQuery: "",
+    rightTab: "browse",
+    activePlaylist: "",
+    playlists: [],
     isSeeking: false,
     isAdjustingVol: false,
     lastStatusFetchMs: 0,
@@ -59,8 +62,12 @@
     modeButtons: document.querySelectorAll(".btn-mode"),
     queueCount: document.getElementById("queue-count"),
     queueList: document.getElementById("queue-list"),
+    btnSavePlaylist: document.getElementById("btn-save-playlist"),
     btnShuffle: document.getElementById("btn-shuffle"),
     btnClear: document.getElementById("btn-clear"),
+    tabBrowse: document.getElementById("tab-browse"),
+    tabPlaylists: document.getElementById("tab-playlists"),
+    searchWrap: document.getElementById("search-wrap"),
     searchInput: document.getElementById("search-input"),
     btnSearchClear: document.getElementById("btn-search-clear"),
     breadcrumbs: document.getElementById("breadcrumbs"),
@@ -288,6 +295,64 @@
 
   function renderBreadcrumbs() {
     el.breadcrumbs.textContent = "";
+    if (state.rightTab === "playlists") {
+      if (!state.activePlaylist) {
+        var plLabel = document.createElement("span");
+        plLabel.textContent = "Stored Playlists";
+        el.breadcrumbs.appendChild(plLabel);
+        return;
+      }
+      var backBtn = document.createElement("button");
+      backBtn.className = "crumb-btn";
+      backBtn.type = "button";
+      backBtn.textContent = "Playlists";
+      backBtn.addEventListener("click", function () { loadPlaylists(); });
+      el.breadcrumbs.appendChild(backBtn);
+
+      var sepPl = document.createElement("span");
+      sepPl.textContent = "/";
+      el.breadcrumbs.appendChild(sepPl);
+
+      var nameSpan = document.createElement("span");
+      nameSpan.textContent = state.activePlaylist;
+      el.breadcrumbs.appendChild(nameSpan);
+
+      var plActions = document.createElement("span");
+      plActions.className = "crumb-actions lib-add-actions";
+
+      var qAllBtn = document.createElement("button");
+      qAllBtn.className = "btn btn-sm";
+      qAllBtn.type = "button";
+      qAllBtn.textContent = "+ Queue All";
+      qAllBtn.addEventListener("click", function () {
+        var name = state.activePlaylist;
+        runAction(function () {
+          return apiPost("/api/playlists/load", { name: name });
+        }, true).then(function (ok) {
+          if (ok) toast("Queued playlist: " + name);
+        });
+      });
+
+      var playAllBtn = document.createElement("button");
+      playAllBtn.className = "btn btn-primary btn-sm";
+      playAllBtn.type = "button";
+      playAllBtn.textContent = "Play All";
+      playAllBtn.addEventListener("click", function () {
+        var name = state.activePlaylist;
+        if (!window.confirm('Replace current queue and play "' + name + '"?')) return;
+        runAction(function () {
+          return apiPost("/api/playlists/load", { name: name, replace: "1" });
+        }, true).then(function (ok) {
+          if (ok) toast("Playing playlist: " + name);
+        });
+      });
+
+      plActions.appendChild(qAllBtn);
+      plActions.appendChild(playAllBtn);
+      el.breadcrumbs.appendChild(plActions);
+      return;
+    }
+
     if (state.searchQuery) {
       var label = document.createElement("span");
       label.textContent = 'Search results for "' + state.searchQuery + '"';
@@ -445,6 +510,188 @@
     });
   }
 
+  function renderPlaylists(playlists) {
+    renderBreadcrumbs();
+    el.libraryList.textContent = "";
+
+    if (!playlists || playlists.length === 0) {
+      var empty = document.createElement("div");
+      empty.className = "empty-msg";
+      empty.textContent = "No saved playlists yet. Use Save on the Queue to create one.";
+      el.libraryList.appendChild(empty);
+      return;
+    }
+
+    playlists.forEach(function (pl) {
+      var row = document.createElement("div");
+      row.className = "list-row";
+
+      var main = document.createElement("div");
+      main.className = "row-main";
+      main.addEventListener("click", function () { loadPlaylistTracks(pl.name); });
+
+      var title = document.createElement("div");
+      title.className = "row-title";
+      title.textContent = pl.name;
+
+      var sub = document.createElement("div");
+      sub.className = "row-sub";
+      sub.textContent = pl.last_modified ? ("Updated: " + pl.last_modified) : "Saved playlist";
+
+      main.appendChild(title);
+      main.appendChild(sub);
+
+      var actions = document.createElement("div");
+      actions.className = "row-actions lib-add-actions";
+
+      var addBtn = document.createElement("button");
+      addBtn.className = "btn btn-sm";
+      addBtn.type = "button";
+      addBtn.textContent = "+ Queue";
+      addBtn.addEventListener("click", function () {
+        runAction(function () {
+          return apiPost("/api/playlists/load", { name: pl.name });
+        }, true).then(function (ok) {
+          if (ok) toast("Queued playlist: " + pl.name);
+        });
+      });
+
+      var playBtn = document.createElement("button");
+      playBtn.className = "btn btn-primary btn-sm";
+      playBtn.type = "button";
+      playBtn.textContent = "Play";
+      playBtn.addEventListener("click", function () {
+        if (!window.confirm('Replace current queue and play "' + pl.name + '"?')) return;
+        runAction(function () {
+          return apiPost("/api/playlists/load", { name: pl.name, replace: "1" });
+        }, true).then(function (ok) {
+          if (ok) toast("Playing playlist: " + pl.name);
+        });
+      });
+
+      var delBtn = document.createElement("button");
+      delBtn.className = "btn btn-danger btn-sm";
+      delBtn.type = "button";
+      delBtn.textContent = "\u2715";
+      delBtn.title = "Delete playlist";
+      delBtn.addEventListener("click", function () {
+        if (!window.confirm('Delete playlist "' + pl.name + '"?')) return;
+        runAction(function () {
+          return apiPost("/api/playlists/delete", { name: pl.name });
+        }, false).then(function (ok) {
+          if (ok) {
+            toast("Deleted playlist: " + pl.name);
+            loadPlaylists();
+          }
+        });
+      });
+
+      actions.appendChild(addBtn);
+      actions.appendChild(playBtn);
+      actions.appendChild(delBtn);
+
+      row.appendChild(main);
+      row.appendChild(actions);
+      el.libraryList.appendChild(row);
+    });
+  }
+
+  function renderPlaylistTracks(name, files) {
+    renderBreadcrumbs();
+    el.libraryList.textContent = "";
+
+    if (!files || files.length === 0) {
+      var empty = document.createElement("div");
+      empty.className = "empty-msg";
+      empty.textContent = "Playlist is empty.";
+      el.libraryList.appendChild(empty);
+      return;
+    }
+
+    files.forEach(function (song, idx) {
+      var row = document.createElement("div");
+      row.className = "list-row";
+
+      var main = document.createElement("div");
+      main.className = "row-main lib-file-main";
+      main.addEventListener("click", function () {
+        if (!state.canControl) return;
+        runAction(function () {
+          return apiPost("/api/queue/add", { uri: song.file });
+        }, true).then(function (ok) {
+          if (ok) toast("Queued: " + songLabel(song));
+        });
+      });
+
+      var title = document.createElement("div");
+      title.className = "row-title";
+      title.textContent = (idx + 1) + ". " + songLabel(song);
+
+      var sub = document.createElement("div");
+      sub.className = "row-sub";
+      sub.textContent = songSub(song);
+
+      main.appendChild(title);
+      main.appendChild(sub);
+
+      var actions = document.createElement("div");
+      actions.className = "row-actions";
+
+      if (song.duration > 0) {
+        var dur = document.createElement("span");
+        dur.className = "row-dur";
+        dur.textContent = fmtTime(song.duration);
+        actions.appendChild(dur);
+      }
+
+      var addBtn = document.createElement("button");
+      addBtn.className = "btn btn-sm";
+      addBtn.type = "button";
+      addBtn.textContent = "+ Queue";
+      addBtn.addEventListener("click", function () {
+        runAction(function () {
+          return apiPost("/api/queue/add", { uri: song.file });
+        }, true).then(function (ok) {
+          if (ok) toast("Queued: " + songLabel(song));
+        });
+      });
+
+      var playBtn = document.createElement("button");
+      playBtn.className = "btn btn-primary btn-sm";
+      playBtn.type = "button";
+      playBtn.textContent = "Play";
+      playBtn.addEventListener("click", function () {
+        runAction(function () {
+          return apiPost("/api/queue/add", { uri: song.file, play: "1" });
+        }, true);
+      });
+
+      var delBtn = document.createElement("button");
+      delBtn.className = "btn btn-danger btn-sm";
+      delBtn.type = "button";
+      delBtn.textContent = "\u2715";
+      delBtn.title = "Remove from playlist";
+      delBtn.addEventListener("click", function () {
+        runAction(function () {
+          return apiPost("/api/playlists/delete_track", { name: name, pos: idx });
+        }, false).then(function (ok) {
+          if (ok) loadPlaylistTracks(name);
+        });
+      });
+
+      var actWrap = document.createElement("span");
+      actWrap.className = "row-actions lib-add-actions";
+      actWrap.appendChild(addBtn);
+      actWrap.appendChild(playBtn);
+      actWrap.appendChild(delBtn);
+      actions.appendChild(actWrap);
+
+      row.appendChild(main);
+      row.appendChild(actions);
+      el.libraryList.appendChild(row);
+    });
+  }
+
   async function fetchStatus(forceQueue) {
     try {
       var data = await apiGet("/api/status");
@@ -507,6 +754,46 @@
     }
   }
 
+  async function loadPlaylists() {
+    state.activePlaylist = "";
+    try {
+      var data = await apiGet("/api/playlists");
+      state.playlists = data.playlists || [];
+      if (state.rightTab === "playlists") {
+        renderPlaylists(state.playlists);
+      }
+    } catch (err) {
+      toast("Failed to load playlists: " + err.message, true);
+    }
+  }
+
+  async function loadPlaylistTracks(name) {
+    state.activePlaylist = name;
+    try {
+      var data = await apiGet("/api/playlists/tracks?name=" + encodeURIComponent(name));
+      if (state.rightTab === "playlists" && state.activePlaylist === name) {
+        renderPlaylistTracks(name, data.files);
+      }
+    } catch (err) {
+      toast("Failed to load playlist: " + err.message, true);
+    }
+  }
+
+  function setRightTab(tab) {
+    state.rightTab = tab;
+    var isPl = tab === "playlists";
+    el.tabBrowse.classList.toggle("active", !isPl);
+    el.tabPlaylists.classList.toggle("active", isPl);
+    el.tabBrowse.setAttribute("aria-selected", isPl ? "false" : "true");
+    el.tabPlaylists.setAttribute("aria-selected", isPl ? "true" : "false");
+    el.searchWrap.hidden = isPl;
+    if (isPl) {
+      loadPlaylists();
+    } else {
+      loadBrowse(state.browsePath);
+    }
+  }
+
   async function runAction(fn, refreshQueue) {
     try {
       await fn();
@@ -566,6 +853,43 @@
       var nextState = state.status && state.status[mode] ? 0 : 1;
       runAction(function () { return apiPost("/api/mode", { mode: mode, state: nextState }); });
     });
+  });
+
+  el.btnSavePlaylist.addEventListener("click", async function () {
+    var name = window.prompt("Save current queue as playlist:");
+    if (!name) return;
+    name = name.trim();
+    if (!name) return;
+    try {
+      await apiPost("/api/playlists/save", { name: name });
+      toast("Saved playlist: " + name);
+      if (state.rightTab === "playlists") {
+        loadPlaylists();
+      }
+    } catch (err) {
+      if (/already exist/i.test(err.message)) {
+        if (!window.confirm('Playlist "' + name + '" already exists. Overwrite it?')) return;
+        try {
+          await apiPost("/api/playlists/save", { name: name, overwrite: "1" });
+          toast("Overwrote playlist: " + name);
+          if (state.rightTab === "playlists") {
+            loadPlaylists();
+          }
+        } catch (err2) {
+          toast(err2.message, true);
+        }
+      } else {
+        toast(err.message, true);
+      }
+    }
+  });
+
+  el.tabBrowse.addEventListener("click", function () {
+    if (state.rightTab !== "browse") setRightTab("browse");
+  });
+
+  el.tabPlaylists.addEventListener("click", function () {
+    if (state.rightTab !== "playlists") setRightTab("playlists");
   });
 
   el.btnShuffle.addEventListener("click", function () {

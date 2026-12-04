@@ -217,6 +217,67 @@ static void handle_search(mpd_client_t *mpd, const http_req_t *req, http_res_t *
     mpd_list_free(&list);
 }
 
+static void handle_playlists(mpd_client_t *mpd, http_res_t *res) {
+    mpd_playlists_t pl;
+    mpd_playlists_init(&pl);
+    char err[256] = {0};
+
+    int rc = mpd_list_playlists(mpd, &pl, err, sizeof(err));
+    if (rc != 0) {
+        mpd_playlists_free(&pl);
+        finish_mpd_result(res, rc, err);
+        return;
+    }
+
+    res->status = 200;
+    res->content_type = "application/json; charset=utf-8";
+    res->no_cache = 1;
+    sb_reset(&res->body);
+    sb_append(&res->body, "{\"ok\":true,\"playlists\":[");
+    for (size_t i = 0; i < pl.count; i++) {
+        if (i > 0) sb_append(&res->body, ",");
+        sb_append(&res->body, "{\"name\":");
+        sb_append_json_str(&res->body, pl.items[i].name);
+        sb_append(&res->body, ",\"last_modified\":");
+        sb_append_json_str(&res->body, pl.items[i].last_modified);
+        sb_append(&res->body, "}");
+    }
+    sb_append(&res->body, "]}");
+    mpd_playlists_free(&pl);
+}
+
+static void handle_playlist_tracks(mpd_client_t *mpd, const http_req_t *req, http_res_t *res) {
+    char name[512] = {0};
+    if (query_get_param(req->query, "name", name, sizeof(name)) <= 0 || name[0] == '\0') {
+        respond_error(res, 400, "missing or invalid 'name' parameter", 0);
+        return;
+    }
+
+    mpd_list_t list;
+    mpd_list_init(&list);
+    char err[256] = {0};
+    int rc = mpd_get_playlist_tracks(mpd, name, &list, err, sizeof(err));
+    if (rc != 0) {
+        mpd_list_free(&list);
+        finish_mpd_result(res, rc, err);
+        return;
+    }
+
+    res->status = 200;
+    res->content_type = "application/json; charset=utf-8";
+    res->no_cache = 1;
+    sb_reset(&res->body);
+    sb_append(&res->body, "{\"ok\":true,\"name\":");
+    sb_append_json_str(&res->body, name);
+    sb_append(&res->body, ",\"files\":[");
+    for (size_t i = 0; i < list.song_count; i++) {
+        if (i > 0) sb_append(&res->body, ",");
+        append_song_json(&res->body, &list.songs[i]);
+    }
+    sb_append(&res->body, "]}");
+    mpd_list_free(&list);
+}
+
 static int is_get_or_head(const char *method) {
     return strcmp(method, "GET") == 0 || strcmp(method, "HEAD") == 0;
 }
@@ -316,6 +377,22 @@ void api_handle_request(const http_req_t *req, http_res_t *res, void *user_ctx) 
             return;
         }
         handle_search(mpd, req, res);
+        return;
+    }
+    if (strcmp(p, "/api/playlists") == 0) {
+        if (!is_get_or_head(m)) {
+            respond_error(res, 405, "method not allowed", 0);
+            return;
+        }
+        handle_playlists(mpd, res);
+        return;
+    }
+    if (strcmp(p, "/api/playlists/tracks") == 0) {
+        if (!is_get_or_head(m)) {
+            respond_error(res, 405, "method not allowed", 0);
+            return;
+        }
+        handle_playlist_tracks(mpd, req, res);
         return;
     }
 
@@ -511,6 +588,75 @@ void api_handle_request(const http_req_t *req, http_res_t *res, void *user_ctx) 
         if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
         if (!require_control(ctx, req, res)) return;
         finish_mpd_result(res, mpd_update(mpd, err, sizeof(err)), err);
+        return;
+    }
+
+    if (strcmp(p, "/api/playlists/load") == 0) {
+        if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        if (!require_control(ctx, req, res)) return;
+        char name[512] = {0};
+        if (req_get_param(req, "name", name, sizeof(name)) <= 0 || name[0] == '\0') {
+            respond_error(res, 400, "missing 'name' parameter", 0);
+            return;
+        }
+        char rep_str[16] = {0};
+        int replace = 0;
+        if (req_get_param(req, "replace", rep_str, sizeof(rep_str)) > 0) {
+            if (strcmp(rep_str, "1") == 0 || strcmp(rep_str, "true") == 0) {
+                replace = 1;
+            }
+        }
+        finish_mpd_result(res, mpd_load_playlist(mpd, name, replace, err, sizeof(err)), err);
+        return;
+    }
+
+    if (strcmp(p, "/api/playlists/save") == 0) {
+        if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        if (!require_control(ctx, req, res)) return;
+        char name[512] = {0};
+        if (req_get_param(req, "name", name, sizeof(name)) <= 0 || name[0] == '\0') {
+            respond_error(res, 400, "missing 'name' parameter", 0);
+            return;
+        }
+        char ov_str[16] = {0};
+        int overwrite = 0;
+        if (req_get_param(req, "overwrite", ov_str, sizeof(ov_str)) > 0) {
+            if (strcmp(ov_str, "1") == 0 || strcmp(ov_str, "true") == 0) {
+                overwrite = 1;
+            }
+        }
+        finish_mpd_result(res, mpd_save_playlist(mpd, name, overwrite, err, sizeof(err)), err);
+        return;
+    }
+
+    if (strcmp(p, "/api/playlists/delete") == 0) {
+        if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        if (!require_control(ctx, req, res)) return;
+        char name[512] = {0};
+        if (req_get_param(req, "name", name, sizeof(name)) <= 0 || name[0] == '\0') {
+            respond_error(res, 400, "missing 'name' parameter", 0);
+            return;
+        }
+        finish_mpd_result(res, mpd_delete_playlist(mpd, name, err, sizeof(err)), err);
+        return;
+    }
+
+    if (strcmp(p, "/api/playlists/delete_track") == 0) {
+        if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        if (!require_control(ctx, req, res)) return;
+        char name[512] = {0};
+        char pos_str[32] = {0};
+        if (req_get_param(req, "name", name, sizeof(name)) <= 0 || name[0] == '\0' ||
+            req_get_param(req, "pos", pos_str, sizeof(pos_str)) <= 0) {
+            respond_error(res, 400, "missing 'name' or 'pos' parameter", 0);
+            return;
+        }
+        int pos = 0;
+        if (parse_int(pos_str, &pos) != 0 || pos < 0) {
+            respond_error(res, 400, "invalid 'pos' parameter", 0);
+            return;
+        }
+        finish_mpd_result(res, mpd_playlist_delete_track(mpd, name, pos, err, sizeof(err)), err);
         return;
     }
 

@@ -207,6 +207,67 @@ import json, sys
 assert len(json.loads(sys.argv[1])["queue"]) == 0
 PY
 
+echo "[e2e] Checking MPD stored playlists..."
+curl -sf -X POST -d "uri=track_alpha.wav" "$BASE_URL/api/queue/add" >/dev/null
+curl -sf -X POST -d "uri=sub/track_beta.wav" "$BASE_URL/api/queue/add" >/dev/null
+curl -sf -X POST -d "name=chill_mix" "$BASE_URL/api/playlists/save" >/dev/null
+
+PL_LIST="$(curl -sf "$BASE_URL/api/playlists")"
+python3 - "$PL_LIST" <<'PY'
+import json, sys
+d = json.loads(sys.argv[1])
+assert d["ok"] is True
+assert any(p["name"] == "chill_mix" for p in d["playlists"])
+PY
+
+PL_TRACKS="$(curl -sf "$BASE_URL/api/playlists/tracks?name=chill_mix")"
+python3 - "$PL_TRACKS" <<'PY'
+import json, sys
+d = json.loads(sys.argv[1])
+assert d["ok"] is True
+assert len(d["files"]) == 2
+assert d["files"][0]["file"] == "track_alpha.wav"
+assert d["files"][1]["file"] == "sub/track_beta.wav"
+PY
+
+curl -sf -X POST -d "name=chill_mix&pos=0" "$BASE_URL/api/playlists/delete_track" >/dev/null
+PL_TRACKS2="$(curl -sf "$BASE_URL/api/playlists/tracks?name=chill_mix")"
+python3 - "$PL_TRACKS2" <<'PY'
+import json, sys
+d = json.loads(sys.argv[1])
+assert len(d["files"]) == 1
+assert d["files"][0]["file"] == "sub/track_beta.wav"
+PY
+
+curl -sf -X POST "$BASE_URL/api/queue/clear" >/dev/null
+curl -sf -X POST -d "name=chill_mix" "$BASE_URL/api/playlists/load" >/dev/null
+QUEUE_PL="$(curl -sf "$BASE_URL/api/queue")"
+python3 - "$QUEUE_PL" <<'PY'
+import json, sys
+d = json.loads(sys.argv[1])
+assert len(d["queue"]) == 1
+assert d["queue"][0]["file"] == "sub/track_beta.wav"
+PY
+
+curl -sf -X POST -d "name=chill_mix&overwrite=1" "$BASE_URL/api/playlists/save" >/dev/null
+curl -sf -X POST -d "name=chill_mix&replace=1" "$BASE_URL/api/playlists/load" >/dev/null
+PL_STATUS="$(curl -sf "$BASE_URL/api/status")"
+python3 - "$PL_STATUS" <<'PY'
+import json, sys
+assert json.loads(sys.argv[1])["status"]["state"] == "play"
+PY
+curl -sf -X POST "$BASE_URL/api/stop" >/dev/null
+curl -sf -X POST -d "name=chill_mix" "$BASE_URL/api/playlists/delete" >/dev/null
+PL_AFTER_DEL="$(curl -sf "$BASE_URL/api/playlists")"
+python3 - "$PL_AFTER_DEL" <<'PY'
+import json, sys
+assert not any(p["name"] == "chill_mix" for p in json.loads(sys.argv[1])["playlists"])
+PY
+
+BAD_PL_CODE="$(curl -s -o /dev/null -w '%{http_code}' -X POST -d 'name=bad/name' "$BASE_URL/api/playlists/save")"
+test "$BAD_PL_CODE" = "400"
+curl -sf -X POST "$BASE_URL/api/queue/clear" >/dev/null
+
 # Newline injection check must return 400
 INJ_CODE="$(curl -s -o /dev/null -w '%{http_code}' -X POST -d 'uri=foo%0Astop' "$BASE_URL/api/queue/add")"
 test "$INJ_CODE" = "400"
@@ -269,9 +330,13 @@ assert d["can_control"] is False
 PY
 test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 203.0.113.5' "$SPEC_BASE/api/queue")" = "200"
 test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 203.0.113.5' "$SPEC_BASE/api/browse?path=")" = "200"
+test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 203.0.113.5' "$SPEC_BASE/api/playlists")" = "200"
 test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Forwarded-For: 203.0.113.5' "$SPEC_BASE/api/stop")" = "403"
 test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Forwarded-For: 203.0.113.5' "$SPEC_BASE/api/queue/clear")" = "403"
 test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Forwarded-For: 203.0.113.5' "$SPEC_BASE/api/update")" = "403"
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Forwarded-For: 203.0.113.5' -d 'name=x' "$SPEC_BASE/api/playlists/save")" = "403"
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Forwarded-For: 203.0.113.5' -d 'name=x' "$SPEC_BASE/api/playlists/load")" = "403"
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Forwarded-For: 203.0.113.5' -d 'name=x' "$SPEC_BASE/api/playlists/delete")" = "403"
 
 # Spoofed leftmost XFF from external client -> still 403
 SPOOF_STATUS="$(curl -sf -H 'X-Forwarded-For: 192.168.1.50, 203.0.113.5' "$SPEC_BASE/api/status")"

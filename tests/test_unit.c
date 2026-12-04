@@ -284,6 +284,27 @@ static void test_net_cidr_and_proxy(void) {
                                  &proxies, &ip) == -1);
 }
 
+static void test_mpd_parse_playlists(void) {
+    const char *raw =
+        "playlist: Chill Mix\n"
+        "Last-Modified: 2026-12-01T10:00:00Z\n"
+        "playlist: Hack Night\n"
+        "Last-Modified: 2026-12-04T15:00:00Z\n";
+
+    mpd_playlists_t pl;
+    assert(mpd_parse_playlists(raw, &pl) == 0);
+    assert(pl.count == 2);
+    assert(strcmp(pl.items[0].name, "Chill Mix") == 0);
+    assert(strcmp(pl.items[0].last_modified, "2026-12-01T10:00:00Z") == 0);
+    assert(strcmp(pl.items[1].name, "Hack Night") == 0);
+    assert(strcmp(pl.items[1].last_modified, "2026-12-04T15:00:00Z") == 0);
+    mpd_playlists_free(&pl);
+
+    assert(mpd_parse_playlists("", &pl) == 0);
+    assert(pl.count == 0);
+    mpd_playlists_free(&pl);
+}
+
 int main(void) {
     test_strbuf();
     test_json_str();
@@ -293,6 +314,7 @@ int main(void) {
     test_mpd_parse_status();
     test_mpd_parse_song_and_lists();
     test_net_cidr_and_proxy();
+    test_mpd_parse_playlists();
     printf("All unit tests passed!\n");
     return 0;
 }

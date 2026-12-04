@@ -163,6 +163,13 @@ List subdirectories and audio files under
 .TP
 .BI /api/search?q= query
 Search the MPD library by tag metadata and filename (up to 250 matches).
+.TP
+.B /api/playlists
+List saved MPD playlists and their modification timestamps.
+.TP
+.BI /api/playlists/tracks?name= name
+List the tracks contained in saved playlist
+.IR name .
 .SS Control Endpoints (POST)
 Parameters may be supplied as
 .B application/x-www-form-urlencoded
@@ -232,6 +239,34 @@ Shuffle the playback queue.
 .TP
 .B /api/update
 Trigger an asynchronous MPD music database rescan.
+.TP
+.B /api/playlists/load
+Load saved playlist
+.BI name= name
+into the queue.
+If
+.B replace=1
+is provided, clears the current queue, loads the playlist, and starts playback.
+.TP
+.B /api/playlists/save
+Save the current playback queue as
+.BI name= name\c
+\&.
+Set
+.B overwrite=1
+to replace an existing playlist of the same name.
+.TP
+.B /api/playlists/delete
+Delete saved playlist
+.BI name= name\c
+\&.
+.TP
+.B /api/playlists/delete_track
+Remove the track at zero-based index
+.BI pos= pos
+from saved playlist
+.BI name= name\c
+\&.
 .SH THEMING
 Custom color themes are supported in two ways:
 .TP

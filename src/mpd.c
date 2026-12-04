@@ -1020,3 +1020,245 @@ int mpd_shuffle(mpd_client_t *c, char *err, size_t err_sz) {
 int mpd_update(mpd_client_t *c, char *err, size_t err_sz) {
     return mpd_exec(c, "update", NULL, err, err_sz);
 }
+
+void mpd_playlists_init(mpd_playlists_t *pl) {
+    memset(pl, 0, sizeof(*pl));
+}
+
+void mpd_playlists_free(mpd_playlists_t *pl) {
+    if (!pl) return;
+    for (size_t i = 0; i < pl->count; i++) {
+        free(pl->items[i].name);
+        free(pl->items[i].last_modified);
+    }
+    free(pl->items);
+    mpd_playlists_init(pl);
+}
+
+static int playlists_push(mpd_playlists_t *pl, const mpd_playlist_t *item) {
+    if (pl->count == pl->cap) {
+        size_t new_cap = pl->cap ? pl->cap * 2 : 16;
+        mpd_playlist_t *p = realloc(pl->items, new_cap * sizeof(*p));
+        if (!p) return -1;
+        pl->items = p;
+        pl->cap = new_cap;
+    }
+    pl->items[pl->count++] = *item;
+    return 0;
+}
+
+int mpd_parse_playlists(const char *resp, mpd_playlists_t *pl) {
+    mpd_playlists_init(pl);
+    if (!resp) return 0;
+
+    mpd_playlist_t cur = {NULL, NULL};
+    int rc = 0;
+
+    const char *p = resp;
+    while (*p) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        const char *k, *v;
+        size_t klen, vlen;
+        if (parse_kv_line(p, len, &k, &klen, &v, &vlen)) {
+            if (key_eq(k, klen, "playlist")) {
+                if (cur.name) {
+                    if (playlists_push(pl, &cur) != 0) {
+                        free(cur.name);
+                        free(cur.last_modified);
+                        cur.name = NULL;
+                        cur.last_modified = NULL;
+                        rc = -1;
+                        break;
+                    }
+                    cur.name = NULL;
+                    cur.last_modified = NULL;
+                }
+                cur.name = dup_slice(v, vlen);
+                if (!cur.name) {
+                    rc = -1;
+                    break;
+                }
+            } else if (key_eq(k, klen, "Last-Modified") && cur.name) {
+                free(cur.last_modified);
+                cur.last_modified = dup_slice(v, vlen);
+                if (!cur.last_modified) {
+                    free(cur.name);
+                    cur.name = NULL;
+                    rc = -1;
+                    break;
+                }
+            }
+        }
+        if (!nl) break;
+        p = nl + 1;
+    }
+
+    if (rc == 0 && cur.name) {
+        if (playlists_push(pl, &cur) != 0) {
+            free(cur.name);
+            free(cur.last_modified);
+            rc = -1;
+        }
+    } else {
+        free(cur.name);
+        free(cur.last_modified);
+    }
+
+    if (rc != 0) {
+        mpd_playlists_free(pl);
+    }
+    return rc;
+}
+
+static int valid_playlist_name(const char *name) {
+    if (!name || !*name) return 0;
+    for (const char *p = name; *p; p++) {
+        if (*p == '/' || *p == '\r' || *p == '\n') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int build_playlist_cmd(strbuf_t *cmd, const char *verb, const char *name,
+                              char *err, size_t err_sz) {
+    if (!valid_playlist_name(name)) {
+        set_err(err, err_sz, "invalid playlist name");
+        return -2;
+    }
+    sb_init(cmd);
+    if (sb_append(cmd, verb) != 0 || sb_append(cmd, " ") != 0 ||
+        mpd_escape_arg(cmd, name) != 0) {
+        sb_free(cmd);
+        set_err(err, err_sz, "invalid playlist name");
+        return -2;
+    }
+    return 0;
+}
+
+int mpd_list_playlists(mpd_client_t *c, mpd_playlists_t *pl, char *err, size_t err_sz) {
+    strbuf_t resp;
+    sb_init(&resp);
+    int rc = mpd_exec(c, "listplaylists", &resp, err, err_sz);
+    if (rc == 0) {
+        if (mpd_parse_playlists(resp.data ? resp.data : "", pl) != 0) {
+            set_err(err, err_sz, "out of memory parsing playlists");
+            rc = -1;
+        }
+    }
+    sb_free(&resp);
+    return rc;
+}
+
+int mpd_get_playlist_tracks(mpd_client_t *c, const char *name, mpd_list_t *list,
+                            char *err, size_t err_sz) {
+    strbuf_t cmd;
+    int rc = build_playlist_cmd(&cmd, "listplaylistinfo", name, err, err_sz);
+    if (rc != 0) return rc;
+
+    strbuf_t resp;
+    sb_init(&resp);
+    rc = mpd_exec(c, cmd.data, &resp, err, err_sz);
+    if (rc == 0) {
+        if (mpd_parse_song_list(resp.data ? resp.data : "", list, 0) != 0) {
+            set_err(err, err_sz, "out of memory parsing playlist tracks");
+            rc = -1;
+        }
+    }
+    sb_free(&resp);
+    sb_free(&cmd);
+    return rc;
+}
+
+int mpd_load_playlist(mpd_client_t *c, const char *name, int replace,
+                      char *err, size_t err_sz) {
+    strbuf_t cmd;
+    int rc = build_playlist_cmd(&cmd, "load", name, err, err_sz);
+    if (rc != 0) return rc;
+
+    if (!replace) {
+        rc = mpd_exec(c, cmd.data, NULL, err, err_sz);
+        sb_free(&cmd);
+        return rc;
+    }
+
+    pthread_mutex_lock(&c->lock);
+    rc = mpd_exec_locked(c, "clear", NULL, err, err_sz);
+    if (rc == 0) {
+        rc = mpd_exec_locked(c, cmd.data, NULL, err, err_sz);
+    }
+    if (rc == 0) {
+        rc = mpd_exec_locked(c, "play", NULL, err, err_sz);
+    }
+    pthread_mutex_unlock(&c->lock);
+
+    sb_free(&cmd);
+    return rc;
+}
+
+int mpd_save_playlist(mpd_client_t *c, const char *name, int overwrite,
+                      char *err, size_t err_sz) {
+    strbuf_t save_cmd;
+    int rc = build_playlist_cmd(&save_cmd, "save", name, err, err_sz);
+    if (rc != 0) return rc;
+
+    if (!overwrite) {
+        rc = mpd_exec(c, save_cmd.data, NULL, err, err_sz);
+        sb_free(&save_cmd);
+        return rc;
+    }
+
+    strbuf_t rm_cmd;
+    rc = build_playlist_cmd(&rm_cmd, "rm", name, err, err_sz);
+    if (rc != 0) {
+        sb_free(&save_cmd);
+        return rc;
+    }
+
+    pthread_mutex_lock(&c->lock);
+    rc = mpd_exec_locked(c, rm_cmd.data, NULL, err, err_sz);
+    if (rc == 1) {
+        /* Ignore ACK if playlist did not previously exist */
+        if (err && err_sz > 0) err[0] = '\0';
+        rc = 0;
+    }
+    if (rc == 0) {
+        rc = mpd_exec_locked(c, save_cmd.data, NULL, err, err_sz);
+    }
+    pthread_mutex_unlock(&c->lock);
+
+    sb_free(&rm_cmd);
+    sb_free(&save_cmd);
+    return rc;
+}
+
+int mpd_delete_playlist(mpd_client_t *c, const char *name, char *err, size_t err_sz) {
+    strbuf_t cmd;
+    int rc = build_playlist_cmd(&cmd, "rm", name, err, err_sz);
+    if (rc != 0) return rc;
+
+    rc = mpd_exec(c, cmd.data, NULL, err, err_sz);
+    sb_free(&cmd);
+    return rc;
+}
+
+int mpd_playlist_delete_track(mpd_client_t *c, const char *name, int pos,
+                              char *err, size_t err_sz) {
+    if (pos < 0) {
+        set_err(err, err_sz, "invalid track position");
+        return -2;
+    }
+    strbuf_t cmd;
+    int rc = build_playlist_cmd(&cmd, "playlistdelete", name, err, err_sz);
+    if (rc != 0) return rc;
+
+    if (sb_appendf(&cmd, " %d", pos) != 0) {
+        sb_free(&cmd);
+        set_err(err, err_sz, "command too large");
+        return -2;
+    }
+    rc = mpd_exec(c, cmd.data, NULL, err, err_sz);
+    sb_free(&cmd);
+    return rc;
+}

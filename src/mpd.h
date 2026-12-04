@@ -43,6 +43,17 @@ typedef struct {
 } mpd_list_t;
 
 typedef struct {
+    char *name;
+    char *last_modified;
+} mpd_playlist_t;
+
+typedef struct {
+    mpd_playlist_t *items;
+    size_t count;
+    size_t cap;
+} mpd_playlists_t;
+
+typedef struct {
     char host[256];
     char port[32];
     char password[128];
@@ -64,6 +75,8 @@ void mpd_song_init(mpd_song_t *s);
 void mpd_song_free(mpd_song_t *s);
 void mpd_list_init(mpd_list_t *list);
 void mpd_list_free(mpd_list_t *list);
+void mpd_playlists_init(mpd_playlists_t *pl);
+void mpd_playlists_free(mpd_playlists_t *pl);
 
 /*
  * Escape an MPD command argument as "...".
@@ -82,6 +95,7 @@ void mpd_parse_status(const char *resp, mpd_status_t *st);
 void mpd_parse_song(const char *resp, mpd_song_t *song);
 int mpd_parse_song_list(const char *resp, mpd_list_t *list, size_t max_items);
 int mpd_parse_lsinfo(const char *resp, mpd_list_t *list, size_t max_items);
+int mpd_parse_playlists(const char *resp, mpd_playlists_t *pl);
 
 /* High-level thread-safe MPD API wrappers.
  * Return codes: 0 = OK, 1 = MPD ACK, -1 = connection/I/O error, -2 = invalid argument.
@@ -110,5 +124,17 @@ int mpd_moveid(mpd_client_t *c, int id, int to_pos, char *err, size_t err_sz);
 int mpd_clear(mpd_client_t *c, char *err, size_t err_sz);
 int mpd_shuffle(mpd_client_t *c, char *err, size_t err_sz);
 int mpd_update(mpd_client_t *c, char *err, size_t err_sz);
+
+/* Stored playlist operations */
+int mpd_list_playlists(mpd_client_t *c, mpd_playlists_t *pl, char *err, size_t err_sz);
+int mpd_get_playlist_tracks(mpd_client_t *c, const char *name, mpd_list_t *list,
+                            char *err, size_t err_sz);
+int mpd_load_playlist(mpd_client_t *c, const char *name, int replace,
+                      char *err, size_t err_sz);
+int mpd_save_playlist(mpd_client_t *c, const char *name, int overwrite,
+                      char *err, size_t err_sz);
+int mpd_delete_playlist(mpd_client_t *c, const char *name, char *err, size_t err_sz);
+int mpd_playlist_delete_track(mpd_client_t *c, const char *name, int pos,
+                              char *err, size_t err_sz);
 
 #endif

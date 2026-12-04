@@ -13,8 +13,8 @@ All frontend assets (`index.html`, `style.css`, `app.js`, and `hackjuke-banner.j
 - **Kiosk & mobile friendly UI**:
   - Live Now Playing status with smooth progress bar and clickable seek
   - Transport controls (Prev, Play/Pause, Stop, Next), volume slider, and Repeat / Random / Consume / Single toggles
-  - Interactive playback queue (jump to track, reorder, remove, shuffle, clear)
-  - Directory browser with breadcrumbs, folder queuing, and live library search
+  - Interactive playback queue (jump to track, reorder, remove, shuffle, clear, save as playlist)
+  - Directory browser with breadcrumbs, folder queuing, live library search, and stored MPD playlists tab
   - MPD database rescan trigger
   - Custom color themes via built-in presets, live color picker (`localStorage`), or server-side `-c <file>` stylesheet (`/theme.css`)
   - Optional LAN-only control (`-L <cidr>`, `-X <proxy_cidr>`) with automatic read-only Spectator Mode for outside visitors
@@ -78,6 +78,8 @@ Read endpoints (`GET`, `Cache-Control: no-store`):
 - `GET /api/queue` — Current playback queue
 - `GET /api/browse?path=<dir>` — Subdirectories and files in MPD directory
 - `GET /api/search?q=<query>` — Case-insensitive tag/file search (`search any`)
+- `GET /api/playlists` — Saved MPD playlists
+- `GET /api/playlists/tracks?name=<name>` — Tracks in a saved playlist
 
 Control endpoints (`POST`, `application/x-www-form-urlencoded` or query params):
 - `POST /api/play` (`id=<songid>` optional)
@@ -94,6 +96,10 @@ Control endpoints (`POST`, `application/x-www-form-urlencoded` or query params):
 - `POST /api/queue/clear`
 - `POST /api/queue/shuffle`
 - `POST /api/update`
+- `POST /api/playlists/load` (`name=<name>`, optional `replace=1`)
+- `POST /api/playlists/save` (`name=<name>`, optional `overwrite=1`)
+- `POST /api/playlists/delete` (`name=<name>`)
+- `POST /api/playlists/delete_track` (`name=<name>&pos=<index>`)
 
 ## Testing
 
