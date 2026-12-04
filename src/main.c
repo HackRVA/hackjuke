@@ -4,17 +4,68 @@
 #include "mpd.h"
 #include "util.h"
 
+#include <errno.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
+#define THEME_MAX_BYTES (256u * 1024u)
+
 static volatile sig_atomic_t g_running = 1;
 
 static void handle_signal(int sig) {
     (void)sig;
     g_running = 0;
+}
+
+static int load_theme_file(const char *path, char **out_buf, size_t *out_len) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) {
+        fprintf(stderr, "Failed to open theme file '%s': %s\n", path, strerror(errno));
+        return -1;
+    }
+
+    strbuf_t sb;
+    sb_init(&sb);
+
+    char chunk[4096];
+    size_t n;
+    while ((n = fread(chunk, 1, sizeof(chunk), fp)) > 0) {
+        if (sb.len + n > THEME_MAX_BYTES) {
+            fprintf(stderr, "Theme file '%s' exceeds maximum size of %u bytes\n",
+                    path, THEME_MAX_BYTES);
+            sb_free(&sb);
+            fclose(fp);
+            return -1;
+        }
+        if (sb_append_len(&sb, chunk, n) != 0) {
+            fprintf(stderr, "Out of memory reading theme file '%s'\n", path);
+            sb_free(&sb);
+            fclose(fp);
+            return -1;
+        }
+    }
+
+    if (ferror(fp)) {
+        fprintf(stderr, "Error reading theme file '%s': %s\n", path, strerror(errno));
+        sb_free(&sb);
+        fclose(fp);
+        return -1;
+    }
+    fclose(fp);
+
+    if (!sb.data) {
+        if (sb_reserve(&sb, 0) != 0) {
+            fprintf(stderr, "Out of memory allocating empty theme buffer\n");
+            return -1;
+        }
+    }
+
+    *out_buf = sb.data;
+    *out_len = sb.len;
+    return 0;
 }
 
 static void print_usage(const char *prog) {
@@ -24,6 +75,7 @@ static void print_usage(const char *prog) {
            "  -H <host>     MPD host or Unix socket path (default: 127.0.0.1 or $MPD_HOST)\n"
            "  -P <port>     MPD port (default: 6600 or $MPD_PORT)\n"
            "  -a <pass>     MPD password\n"
+           "  -c <file>     Custom CSS theme file served at /theme.css\n"
            "  -t <threads>  Worker thread count 1..64 (default: 8)\n"
            "  -h            Show this help message\n",
            prog);
@@ -44,6 +96,7 @@ int main(int argc, char **argv) {
     char mpd_host[256] = "127.0.0.1";
     char mpd_port[32] = "6600";
     char mpd_pass[128] = "";
+    char theme_path[512] = "";
     int threads = 8;
 
     const char *env_host = getenv("MPD_HOST");
@@ -66,7 +119,7 @@ int main(int argc, char **argv) {
     }
 
     int opt;
-    while ((opt = getopt(argc, argv, "b:p:H:P:a:t:h")) != -1) {
+    while ((opt = getopt(argc, argv, "b:p:H:P:a:c:t:h")) != -1) {
         switch (opt) {
         case 'b':
             snprintf(bind_host, sizeof(bind_host), "%s", optarg);
@@ -82,6 +135,9 @@ int main(int argc, char **argv) {
             break;
         case 'a':
             snprintf(mpd_pass, sizeof(mpd_pass), "%s", optarg);
+            break;
+        case 'c':
+            snprintf(theme_path, sizeof(theme_path), "%s", optarg);
             break;
         case 't': {
             int val = 0;
@@ -102,16 +158,32 @@ int main(int argc, char **argv) {
         }
     }
 
+    char *theme_css = NULL;
+    size_t theme_css_len = 0;
+    if (theme_path[0] != '\0') {
+        if (load_theme_file(theme_path, &theme_css, &theme_css_len) != 0) {
+            return 1;
+        }
+    }
+
     mpd_client_t mpd;
     if (mpd_client_init(&mpd, mpd_host, mpd_port, mpd_pass) != 0) {
         fprintf(stderr, "Failed to initialize MPD client\n");
+        free(theme_css);
         return 1;
     }
 
+    api_ctx_t api_ctx = {
+        .mpd = &mpd,
+        .theme_css = theme_css,
+        .theme_css_len = theme_css_len,
+    };
+
     http_server_t srv;
     if (http_server_init(&srv, bind_host, bind_port, threads,
-                         api_handle_request, &mpd, &g_running) != 0) {
+                         api_handle_request, &api_ctx, &g_running) != 0) {
         mpd_client_destroy(&mpd);
+        free(theme_css);
         return 1;
     }
 
@@ -129,5 +201,6 @@ int main(int argc, char **argv) {
     printf("\nhackjuke shutting down cleanly\n");
     http_server_destroy(&srv);
     mpd_client_destroy(&mpd);
+    free(theme_css);
     return rc == 0 ? 0 : 1;
 }

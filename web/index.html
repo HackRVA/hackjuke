@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>HackJuke</title>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/theme.css">
 </head>
 <body>
   <div class="app">
@@ -18,9 +19,35 @@
         </span>
       </div>
       <div class="topbar-actions">
+        <button id="btn-theme" class="btn btn-secondary" type="button" aria-expanded="false">Theme</button>
         <button id="btn-rescan" class="btn btn-secondary" type="button">Rescan DB</button>
       </div>
     </header>
+
+    <section id="theme-panel" class="panel theme-panel" hidden>
+      <div class="theme-presets">
+        <label for="theme-select" class="theme-label">Theme</label>
+        <select id="theme-select" class="theme-select" aria-label="Color theme preset">
+          <option value="default">Default (Server / Phosphor)</option>
+          <option value="amber">Amber CRT</option>
+          <option value="cyan">Cyber Cyan</option>
+          <option value="synthwave">Synthwave</option>
+          <option value="light">High-Contrast Light</option>
+          <option value="custom">Custom</option>
+        </select>
+      </div>
+      <div class="theme-pickers">
+        <label class="color-field">Bg <input id="theme-bg" type="color" value="#0d1117"></label>
+        <label class="color-field">Panel <input id="theme-panel-color" type="color" value="#161b22"></label>
+        <label class="color-field">Text <input id="theme-text" type="color" value="#e6edf3"></label>
+        <label class="color-field">Accent <input id="theme-accent" type="color" value="#39d353"></label>
+        <label class="color-field">Danger <input id="theme-danger" type="color" value="#f85149"></label>
+      </div>
+      <div class="theme-actions">
+        <button id="btn-theme-reset" class="btn btn-sm" type="button">Reset</button>
+        <button id="btn-theme-close" class="btn btn-sm" type="button">Done</button>
+      </div>
+    </section>
 
     <section class="now-playing panel">
       <div class="np-info">

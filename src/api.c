@@ -203,7 +203,8 @@ static int is_post(const char *method) {
 }
 
 void api_handle_request(const http_req_t *req, http_res_t *res, void *user_ctx) {
-    mpd_client_t *mpd = (mpd_client_t *)user_ctx;
+    api_ctx_t *ctx = (api_ctx_t *)user_ctx;
+    mpd_client_t *mpd = ctx->mpd;
     const char *p = req->path;
     const char *m = req->method;
 
@@ -224,6 +225,22 @@ void api_handle_request(const http_req_t *req, http_res_t *res, void *user_ctx) 
         }
         http_res_set_static(res, 200, "text/css; charset=utf-8",
                             asset_style_css, asset_style_css_len);
+        return;
+    }
+    if (strcmp(p, "/theme.css") == 0) {
+        if (!is_get_or_head(m)) {
+            respond_error(res, 405, "method not allowed", 0);
+            return;
+        }
+        static const char default_theme_css[] = "/* default theme */\n";
+        if (ctx->theme_css) {
+            http_res_set_static(res, 200, "text/css; charset=utf-8",
+                                ctx->theme_css, ctx->theme_css_len);
+        } else {
+            http_res_set_static(res, 200, "text/css; charset=utf-8",
+                                default_theme_css, sizeof(default_theme_css) - 1);
+        }
+        res->no_cache = 1;
         return;
     }
     if (strcmp(p, "/app.js") == 0) {

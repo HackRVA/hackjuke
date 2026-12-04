@@ -14,6 +14,7 @@ All frontend assets (`index.html`, `style.css`, `app.js`) are compiled directly 
   - Interactive playback queue (jump to track, reorder, remove, shuffle, clear)
   - Directory browser with breadcrumbs, folder queuing, and live library search
   - MPD database rescan trigger
+  - Custom color themes via built-in presets, live color picker (`localStorage`), or server-side `-c <file>` stylesheet (`/theme.css`)
 
 ## Build
 
@@ -47,6 +48,7 @@ Options:
 - `-H <host>`: MPD host or Unix socket path (default: `127.0.0.1` or `$MPD_HOST`)
 - `-P <port>`: MPD port (default: `6600` or `$MPD_PORT`)
 - `-a <pass>`: MPD password (also supports `password@host` in `$MPD_HOST`)
+- `-c <file>`: Custom CSS theme file served at `/theme.css` (e.g. overriding `:root` CSS variables `--bg`, `--panel`, `--text`, `--accent`, `--danger`)
 - `-t <threads>`: HTTP worker thread count, `1..64` (default: `8`)
 - `-h`: Show help
 

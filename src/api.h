@@ -3,6 +3,13 @@
 
 #include "http.h"
 #include "mpd.h"
+#include <stddef.h>
+
+typedef struct {
+    mpd_client_t *mpd;
+    char *theme_css;
+    size_t theme_css_len;
+} api_ctx_t;
 
 /* HTTP request dispatcher for static assets and API endpoints. */
 void api_handle_request(const http_req_t *req, http_res_t *res, void *user_ctx);

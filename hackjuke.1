@@ -13,6 +13,8 @@ hackjuke \- lightweight web server frontend for MPD
 .IR port ]
 .RB [ \-a
 .IR pass ]
+.RB [ \-c
+.IR file ]
 .RB [ \-t
 .IR threads ]
 .RB [ \-h ]
@@ -68,6 +70,12 @@ with
 .I password@host
 syntax when possible.
 .TP
+.BI \-c " file"
+Load a custom CSS stylesheet (up to 256 KiB) and serve it at
+.BR /theme.css
+after
+.BR /style.css .
+.TP
 .BI \-t " threads"
 Number of HTTP worker threads, from
 .B 1
@@ -100,6 +108,7 @@ Static frontend assets are served at
 .BR / ,
 .BR /index.html ,
 .BR /style.css ,
+.BR /theme.css ,
 and
 .BR /app.js .
 JSON API responses include
@@ -192,6 +201,34 @@ Shuffle the playback queue.
 .TP
 .B /api/update
 Trigger an asynchronous MPD music database rescan.
+.SH THEMING
+Custom color themes are supported in two ways:
+.TP
+.B Server-wide stylesheet (\-c)
+Pass a CSS file with
+.B \-c
+to override the CSS custom properties in
+.B :root
+(such as
+.BR \-\-bg ,
+.BR \-\-panel ,
+.BR \-\-panel\-alt ,
+.BR \-\-border ,
+.BR \-\-text ,
+.BR \-\-muted ,
+.BR \-\-accent ,
+and
+.BR \-\-danger )
+at
+.BR /theme.css .
+.TP
+.B Browser theme customizer
+Click the
+.B Theme
+button in the web UI to choose a built-in preset (Amber CRT, Cyber Cyan,
+Synthwave, High-Contrast Light) or customize individual colors; preferences are
+stored per browser in
+.BR localStorage .
 .SH SIGNALS
 .TP
 .BR SIGINT ", " SIGTERM
@@ -234,6 +271,14 @@ Bind only to loopback behind a reverse proxy with 16 worker threads:
 .RS
 .nf
 hackjuke \-b 127.0.0.1 \-p 8080 \-t 16
+.fi
+.RE
+.PP
+Serve a custom server-wide CSS theme file:
+.PP
+.RS
+.nf
+hackjuke \-c /etc/hackjuke/theme.css
 .fi
 .RE
 .SH SEE ALSO

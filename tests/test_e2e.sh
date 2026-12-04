@@ -78,6 +78,8 @@ done
 echo "[e2e] Checking static routes and HTTP semantics..."
 test "$(curl -s -o /dev/null -w '%{http_code}' "$BASE_URL/")" = "200"
 test "$(curl -s -o /dev/null -w '%{http_code}' "$BASE_URL/style.css")" = "200"
+test "$(curl -s -o /dev/null -w '%{http_code}' "$BASE_URL/theme.css")" = "200"
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE_URL/theme.css")" = "405"
 test "$(curl -s -o /dev/null -w '%{http_code}' "$BASE_URL/app.js")" = "200"
 test "$(curl -s -o /dev/null -w '%{http_code}' "$BASE_URL/nope")" = "404"
 test "$(curl -s -o /dev/null -w '%{http_code}' "$BASE_URL/api/play")" = "405"
@@ -210,5 +212,33 @@ wait "$HJ_PID"
 HJ_EXIT=$?
 HJ_PID=""
 test "$HJ_EXIT" -eq 0
+
+echo "[e2e] Checking custom -c theme file..."
+THEME_FILE="$TMPDIR_E2E/custom.css"
+cat > "$THEME_FILE" <<'EOF'
+:root {
+  --accent: #ff00aa;
+}
+EOF
+THEME_PORT=18081
+"$HACKJUKE_BIN" -b 127.0.0.1 -p "$THEME_PORT" -H 127.0.0.1 -P "$MPD_PORT" -c "$THEME_FILE" -t 2 >"$TMPDIR_E2E/hj_theme.log" 2>&1 &
+HJ_PID=$!
+for _ in $(seq 1 40); do
+    if curl -sf "http://127.0.0.1:$THEME_PORT/theme.css" >/dev/null 2>&1; then
+        break
+    fi
+    sleep 0.1
+done
+FETCHED_THEME="$TMPDIR_E2E/fetched_theme.css"
+curl -sf "http://127.0.0.1:$THEME_PORT/theme.css" > "$FETCHED_THEME"
+cmp -s "$THEME_FILE" "$FETCHED_THEME"
+kill -TERM "$HJ_PID"
+wait "$HJ_PID"
+HJ_PID=""
+
+if "$HACKJUKE_BIN" -c "$TMPDIR_E2E/does_not_exist.css" >/dev/null 2>&1; then
+    echo "Expected non-zero exit for missing theme file" >&2
+    exit 1
+fi
 
 echo "All E2E tests passed!"
