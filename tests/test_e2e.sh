@@ -473,6 +473,106 @@ kill -TERM "$HJ_PID"
 wait "$HJ_PID"
 HJ_PID=""
 
+echo "[e2e] Checking Slowloris deadline & prompt shutdown..."
+SLOW_PORT=18086
+"$HACKJUKE_BIN" -b 127.0.0.1 -p "$SLOW_PORT" -H 127.0.0.1 -P "$MPD_PORT" -t 2 >"$TMPDIR_E2E/hj_slow.log" 2>&1 &
+HJ_PID=$!
+for _ in $(seq 1 40); do
+    if curl -sf "http://127.0.0.1:$SLOW_PORT/api/status" >/dev/null 2>&1; then
+        break
+    fi
+    sleep 0.1
+done
+
+python3 - "$SLOW_PORT" <<'PY'
+import select, socket, sys, time
+
+port = int(sys.argv[1])
+
+def run_slow_client(initial_bytes, trickle_byte):
+    s = socket.create_connection(("127.0.0.1", port), timeout=10)
+    s.setblocking(False)
+    s.sendall(initial_bytes)
+    start = time.monotonic()
+    resp = b""
+    deadline = start + 8.0
+    next_send = start + 0.4
+    while time.monotonic() < deadline:
+        r, _, _ = select.select([s], [], [], 0.1)
+        if r:
+            chunk = s.recv(4096)
+            if not chunk:
+                break
+            resp += chunk
+        now = time.monotonic()
+        if now >= next_send:
+            try:
+                s.sendall(trickle_byte)
+            except OSError:
+                pass
+            next_send = now + 0.4
+    elapsed = time.monotonic() - start
+    s.close()
+    return resp, elapsed
+
+# Pin both workers with slow header trickling; both must time out around 5s
+import concurrent.futures
+hdr_init = b"GET /api/status HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+    futs = [pool.submit(run_slow_client, hdr_init, b"X-Pad: a\r\n") for _ in range(2)]
+    for fut in futs:
+        resp, elapsed = fut.result()
+        assert b"408 Request Timeout" in resp, (resp, elapsed)
+        assert elapsed < 7.5, elapsed
+
+# Normal request succeeds immediately once workers are freed
+s = socket.create_connection(("127.0.0.1", port), timeout=5)
+s.sendall(b"GET /api/status HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+ok_resp = b""
+while True:
+    chunk = s.recv(4096)
+    if not chunk:
+        break
+    ok_resp += chunk
+s.close()
+assert b"200 OK" in ok_resp, ok_resp
+
+# Slow body trickle must also hit the shared 5s read deadline
+body_init = (
+    b"POST /api/stop HTTP/1.1\r\n"
+    b"Host: 127.0.0.1\r\n"
+    b"X-Requested-With: hackjuke\r\n"
+    b"Content-Length: 100\r\n\r\n"
+)
+resp, elapsed = run_slow_client(body_init, b"a")
+assert b"408 Request Timeout" in resp, (resp, elapsed)
+assert elapsed < 7.5, elapsed
+PY
+
+# Held incomplete connection must not delay SIGTERM shutdown
+python3 - "$SLOW_PORT" "$HJ_PID" <<'PY'
+import os, signal, socket, sys, time
+
+port = int(sys.argv[1])
+pid = int(sys.argv[2])
+s = socket.create_connection(("127.0.0.1", port), timeout=3)
+s.sendall(b"GET / HTTP/1.1\r\n")
+t0 = time.monotonic()
+os.kill(pid, signal.SIGTERM)
+try:
+    data = s.recv(1024)
+    assert data == b"", data
+except ConnectionResetError:
+    pass
+elapsed = time.monotonic() - t0
+s.close()
+assert elapsed < 2.0, elapsed
+PY
+wait "$HJ_PID"
+HJ_EXIT=$?
+HJ_PID=""
+test "$HJ_EXIT" -eq 0
+
 if "$HACKJUKE_BIN" -L "not-a-cidr" >/dev/null 2>&1; then
     echo "Expected non-zero exit for invalid -L CIDR" >&2
     exit 1

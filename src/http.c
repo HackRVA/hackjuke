@@ -4,8 +4,10 @@
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netdb.h>
 #include <poll.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +15,7 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
 void http_res_init(http_res_t *res) {
@@ -56,6 +59,7 @@ static const char *status_reason(int status) {
     case 403: return "Forbidden";
     case 404: return "Not Found";
     case 405: return "Method Not Allowed";
+    case 408: return "Request Timeout";
     case 413: return "Payload Too Large";
     case 414: return "URI Too Long";
     case 500: return "Internal Server Error";
@@ -65,13 +69,101 @@ static const char *status_reason(int status) {
     }
 }
 
-static int send_all(int fd, const void *buf, size_t len) {
+static int64_t monotonic_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        return 0;
+    }
+    return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000L);
+}
+
+static int set_nonblocking(int fd) {
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0) return -1;
+    if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) return -1;
+    return 0;
+}
+
+static ssize_t recv_with_deadline(int fd, void *buf, size_t len, int64_t deadline_ms,
+                                  volatile sig_atomic_t *running, int *timed_out) {
+    if (timed_out) *timed_out = 0;
+    for (;;) {
+        if (running && !*running) {
+            return -1;
+        }
+        int64_t now = monotonic_ms();
+        if (now >= deadline_ms) {
+            if (timed_out) *timed_out = 1;
+            return -1;
+        }
+        int64_t rem = deadline_ms - now;
+        int step = rem > HTTP_POLL_STEP_MS ? HTTP_POLL_STEP_MS : (int)rem;
+        if (step < 1) step = 1;
+
+        struct pollfd pfd;
+        pfd.fd = fd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        int pr = poll(&pfd, 1, step);
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (pr == 0) {
+            continue;
+        }
+        if (pfd.revents & POLLNVAL) {
+            return -1;
+        }
+
+        ssize_t n = recv(fd, buf, len, 0);
+        if (n < 0) {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+                continue;
+            }
+            return -1;
+        }
+        return n;
+    }
+}
+
+static int send_all_deadline(int fd, const void *buf, size_t len, int64_t deadline_ms,
+                             volatile sig_atomic_t *running) {
     const char *p = (const char *)buf;
     size_t sent = 0;
     while (sent < len) {
+        if (running && !*running) {
+            return -1;
+        }
+        int64_t now = monotonic_ms();
+        if (now >= deadline_ms) {
+            return -1;
+        }
+        int64_t rem = deadline_ms - now;
+        int step = rem > HTTP_POLL_STEP_MS ? HTTP_POLL_STEP_MS : (int)rem;
+        if (step < 1) step = 1;
+
+        struct pollfd pfd;
+        pfd.fd = fd;
+        pfd.events = POLLOUT;
+        pfd.revents = 0;
+        int pr = poll(&pfd, 1, step);
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (pr == 0) {
+            continue;
+        }
+        if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            return -1;
+        }
+
         ssize_t n = send(fd, p + sent, len - sent, 0);
         if (n < 0) {
-            if (errno == EINTR) continue;
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+                continue;
+            }
             return -1;
         }
         if (n == 0) return -1;
@@ -80,7 +172,8 @@ static int send_all(int fd, const void *buf, size_t len) {
     return 0;
 }
 
-static void send_simple_error(int fd, int status, const char *msg) {
+static void send_simple_error(int fd, int status, const char *msg,
+                              volatile sig_atomic_t *running) {
     char body[256];
     int blen = snprintf(body, sizeof(body), "{\"ok\":false,\"error\":\"%s\"}\n", msg);
     if (blen < 0) blen = 0;
@@ -99,13 +192,16 @@ static void send_simple_error(int fd, int status, const char *msg) {
                         "Cache-Control: no-store\r\n\r\n",
                         status, status_reason(status), blen);
     if (hlen > 0 && (size_t)hlen < sizeof(hdr)) {
-        if (send_all(fd, hdr, (size_t)hlen) == 0 && blen > 0) {
-            send_all(fd, body, (size_t)blen);
+        int64_t deadline = monotonic_ms() + 1000;
+        if (send_all_deadline(fd, hdr, (size_t)hlen, deadline, running) == 0 && blen > 0) {
+            send_all_deadline(fd, body, (size_t)blen, deadline, running);
         }
     }
 }
 
-static int read_request(int fd, http_req_t *req, int *err_status, const char **err_msg) {
+static int read_request(int fd, http_req_t *req, int64_t deadline_ms,
+                        volatile sig_atomic_t *running,
+                        int *err_status, const char **err_msg) {
     memset(req, 0, sizeof(*req));
     *err_status = 400;
     *err_msg = "malformed HTTP request";
@@ -120,9 +216,14 @@ static int read_request(int fd, http_req_t *req, int *err_status, const char **e
     size_t total = 0;
     const char *hdr_end = NULL;
     while (total < HTTP_MAX_HEADER_SIZE) {
-        ssize_t n = recv(fd, hdr_buf + total, HTTP_MAX_HEADER_SIZE - total, 0);
+        int timed_out = 0;
+        ssize_t n = recv_with_deadline(fd, hdr_buf + total, HTTP_MAX_HEADER_SIZE - total,
+                                       deadline_ms, running, &timed_out);
         if (n < 0) {
-            if (errno == EINTR) continue;
+            if (timed_out) {
+                *err_status = 408;
+                *err_msg = "request timeout";
+            }
             free(hdr_buf);
             return -1;
         }
@@ -130,9 +231,15 @@ static int read_request(int fd, http_req_t *req, int *err_status, const char **e
             free(hdr_buf);
             return -1;
         }
+        size_t prev_total = total;
         total += (size_t)n;
+        if (memchr(hdr_buf + prev_total, '\0', (size_t)n) != NULL) {
+            free(hdr_buf);
+            return -1;
+        }
         hdr_buf[total] = '\0';
-        hdr_end = strstr(hdr_buf, "\r\n\r\n");
+        size_t scan_from = prev_total >= 3 ? prev_total - 3 : 0;
+        hdr_end = strstr(hdr_buf + scan_from, "\r\n\r\n");
         if (hdr_end) {
             break;
         }
@@ -373,9 +480,14 @@ static int read_request(int fd, http_req_t *req, int *err_status, const char **e
             memcpy(req->body, hdr_buf + hdr_bytes, copied);
         }
         while (copied < req->body_len) {
-            ssize_t n = recv(fd, req->body + copied, req->body_len - copied, 0);
+            int timed_out = 0;
+            ssize_t n = recv_with_deadline(fd, req->body + copied, req->body_len - copied,
+                                           deadline_ms, running, &timed_out);
             if (n < 0) {
-                if (errno == EINTR) continue;
+                if (timed_out) {
+                    *err_status = 408;
+                    *err_msg = "request timeout";
+                }
                 free(req->body);
                 req->body = NULL;
                 free(hdr_buf);
@@ -412,17 +524,14 @@ static void populate_peer_ip(int fd, http_req_t *req) {
 }
 
 static void handle_client(http_server_t *srv, int fd) {
-    struct timeval tv;
-    tv.tv_sec = 5;
-    tv.tv_usec = 0;
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-
     http_req_t req;
     int err_status = 400;
     const char *err_msg = "bad request";
-    if (read_request(fd, &req, &err_status, &err_msg) != 0) {
-        send_simple_error(fd, err_status, err_msg);
+    int64_t read_deadline = monotonic_ms() + HTTP_READ_TIMEOUT_MS;
+    if (read_request(fd, &req, read_deadline, srv->running, &err_status, &err_msg) != 0) {
+        if (!srv->running || *srv->running) {
+            send_simple_error(fd, err_status, err_msg, srv->running);
+        }
         close(fd);
         return;
     }
@@ -432,32 +541,35 @@ static void handle_client(http_server_t *srv, int fd) {
     http_res_init(&res);
     srv->handler(&req, &res, srv->user_ctx);
 
-    const void *payload = res.static_body ? res.static_body : (const void *)res.body.data;
-    size_t payload_len = res.static_body ? res.static_len : res.body.len;
-    if (!payload) {
-        payload_len = 0;
-    }
+    if (!srv->running || *srv->running) {
+        const void *payload = res.static_body ? res.static_body : (const void *)res.body.data;
+        size_t payload_len = res.static_body ? res.static_len : res.body.len;
+        if (!payload) {
+            payload_len = 0;
+        }
 
-    char hdr[1024];
-    int hlen = snprintf(hdr, sizeof(hdr),
-                        "HTTP/1.1 %d %s\r\n"
-                        "Content-Type: %s\r\n"
-                        "Content-Length: %zu\r\n"
-                        "Connection: close\r\n"
-                        "X-Content-Type-Options: nosniff\r\n"
-                        "X-Frame-Options: DENY\r\n"
-                        "Referrer-Policy: no-referrer\r\n"
-                        "Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'\r\n"
-                        "%s\r\n",
-                        res.status, status_reason(res.status),
-                        res.content_type ? res.content_type : "application/octet-stream",
-                        payload_len,
-                        res.no_cache ? "Cache-Control: no-store\r\n" : "");
+        char hdr[1024];
+        int hlen = snprintf(hdr, sizeof(hdr),
+                            "HTTP/1.1 %d %s\r\n"
+                            "Content-Type: %s\r\n"
+                            "Content-Length: %zu\r\n"
+                            "Connection: close\r\n"
+                            "X-Content-Type-Options: nosniff\r\n"
+                            "X-Frame-Options: DENY\r\n"
+                            "Referrer-Policy: no-referrer\r\n"
+                            "Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'\r\n"
+                            "%s\r\n",
+                            res.status, status_reason(res.status),
+                            res.content_type ? res.content_type : "application/octet-stream",
+                            payload_len,
+                            res.no_cache ? "Cache-Control: no-store\r\n" : "");
 
-    if (hlen > 0 && (size_t)hlen < sizeof(hdr)) {
-        if (send_all(fd, hdr, (size_t)hlen) == 0) {
-            if (strcmp(req.method, "HEAD") != 0 && payload_len > 0) {
-                send_all(fd, payload, payload_len);
+        if (hlen > 0 && (size_t)hlen < sizeof(hdr)) {
+            int64_t write_deadline = monotonic_ms() + HTTP_WRITE_TIMEOUT_MS;
+            if (send_all_deadline(fd, hdr, (size_t)hlen, write_deadline, srv->running) == 0) {
+                if (strcmp(req.method, "HEAD") != 0 && payload_len > 0) {
+                    send_all_deadline(fd, payload, payload_len, write_deadline, srv->running);
+                }
             }
         }
     }
@@ -474,7 +586,7 @@ static void *worker_thread(void *arg) {
         while (srv->q_count == 0 && !srv->shutdown) {
             pthread_cond_wait(&srv->not_empty, &srv->mu);
         }
-        if (srv->q_count == 0 && srv->shutdown) {
+        if (srv->shutdown) {
             pthread_mutex_unlock(&srv->mu);
             break;
         }
@@ -557,6 +669,14 @@ int http_server_init(http_server_t *srv, const char *bind_host, const char *bind
         return -1;
     }
 
+    if (set_nonblocking(fd) != 0) {
+        fprintf(stderr, "http: failed to set listen socket non-blocking: %s\n",
+                strerror(errno));
+        close(fd);
+        http_server_destroy(srv);
+        return -1;
+    }
+
     srv->listen_fd = fd;
     return 0;
 }
@@ -598,9 +718,13 @@ int http_server_run(http_server_t *srv) {
                 if (!*srv->running) break;
                 continue;
             }
+            if (set_nonblocking(client_fd) != 0) {
+                close(client_fd);
+                continue;
+            }
 
             pthread_mutex_lock(&srv->mu);
-            while (srv->q_count == HTTP_QUEUE_CAP && *srv->running) {
+            if (srv->q_count == HTTP_QUEUE_CAP && *srv->running) {
                 struct timespec ts;
                 clock_gettime(CLOCK_REALTIME, &ts);
                 ts.tv_nsec += 100000000L;
@@ -614,6 +738,20 @@ int http_server_run(http_server_t *srv) {
                 pthread_mutex_unlock(&srv->mu);
                 close(client_fd);
                 break;
+            }
+            if (srv->q_count == HTTP_QUEUE_CAP) {
+                pthread_mutex_unlock(&srv->mu);
+                static const char busy_resp[] =
+                    "HTTP/1.1 503 Service Unavailable\r\n"
+                    "Content-Type: application/json; charset=utf-8\r\n"
+                    "Content-Length: 39\r\n"
+                    "Connection: close\r\n"
+                    "Cache-Control: no-store\r\n\r\n"
+                    "{\"ok\":false,\"error\":\"server too busy\"}\n";
+                ssize_t ignored = send(client_fd, busy_resp, sizeof(busy_resp) - 1, 0);
+                (void)ignored;
+                close(client_fd);
+                continue;
             }
             srv->queue[srv->q_tail] = client_fd;
             srv->q_tail = (srv->q_tail + 1) % HTTP_QUEUE_CAP;
@@ -632,6 +770,14 @@ int http_server_run(http_server_t *srv) {
     for (int i = 0; i < started; i++) {
         pthread_join(srv->threads[i], NULL);
     }
+
+    pthread_mutex_lock(&srv->mu);
+    while (srv->q_count > 0) {
+        close(srv->queue[srv->q_head]);
+        srv->q_head = (srv->q_head + 1) % HTTP_QUEUE_CAP;
+        srv->q_count--;
+    }
+    pthread_mutex_unlock(&srv->mu);
 
     return 0;
 }

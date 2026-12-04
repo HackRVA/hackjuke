@@ -6,10 +6,13 @@
 #include <signal.h>
 #include <stddef.h>
 
-#define HTTP_MAX_HEADER_SIZE (16u * 1024u)
-#define HTTP_MAX_BODY_SIZE   (64u * 1024u)
-#define HTTP_QUEUE_CAP       64
-#define HTTP_MAX_THREADS     64
+#define HTTP_MAX_HEADER_SIZE  (16u * 1024u)
+#define HTTP_MAX_BODY_SIZE    (64u * 1024u)
+#define HTTP_QUEUE_CAP        64
+#define HTTP_MAX_THREADS      64
+#define HTTP_READ_TIMEOUT_MS  5000
+#define HTTP_WRITE_TIMEOUT_MS 10000
+#define HTTP_POLL_STEP_MS     200
 
 typedef struct {
     char method[16];

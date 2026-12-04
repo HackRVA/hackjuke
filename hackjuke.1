@@ -321,8 +321,8 @@ stored per browser in
 .SH SIGNALS
 .TP
 .BR SIGINT ", " SIGTERM
-Stop accepting new connections, drain active worker threads, close the MPD
-socket, and exit cleanly.
+Stop accepting new connections, abort active connections promptly, close any
+unstarted queued sockets and the MPD socket, and exit cleanly.
 .TP
 .B SIGPIPE
 Ignored so closed client or MPD sockets do not terminate the process.
