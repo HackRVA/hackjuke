@@ -294,6 +294,21 @@ s.sendall(b"GET /api/status HTTP/1.1\r\nHost: 127.0.0.1\r\nHost: 127.0.0.1\r\nCo
 raw = s.recv(4096)
 s.close()
 assert b"400 Bad Request" in raw, raw
+
+# Oversized and 2^32-wrapping Content-Length values must return 413
+for cl in (65537, 4294967296, 4294967297):
+    s = socket.create_connection(("127.0.0.1", port), timeout=5)
+    req = (
+        f"POST /api/stop HTTP/1.1\r\n"
+        f"Host: 127.0.0.1\r\n"
+        f"X-Requested-With: hackjuke\r\n"
+        f"Content-Length: {cl}\r\n"
+        f"Connection: close\r\n\r\n"
+    ).encode("ascii")
+    s.sendall(req)
+    raw = s.recv(4096)
+    s.close()
+    assert b"413 Payload Too Large" in raw, (cl, raw)
 PY
 
 test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE_URL/api/stop")" = "403"

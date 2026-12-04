@@ -459,7 +459,7 @@ static int read_request(int fd, http_req_t *req, int64_t deadline_ms,
         return -1;
     }
 
-    if ((size_t)content_length > HTTP_MAX_BODY_SIZE) {
+    if (content_length < 0 || content_length > (long long)HTTP_MAX_BODY_SIZE) {
         free(hdr_buf);
         *err_status = 413;
         *err_msg = "request body too large";
