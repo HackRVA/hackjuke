@@ -16,6 +16,9 @@ typedef struct {
     char path[1024];
     char query[2048];
     char content_type[128];
+    char peer_ip[64];
+    char x_forwarded_for[512];
+    char x_real_ip[128];
     char *body;
     size_t body_len;
 } http_req_t;

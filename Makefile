@@ -10,6 +10,7 @@ SRCS := \
 	$(SRC_DIR)/main.c \
 	$(SRC_DIR)/util.c \
 	$(SRC_DIR)/mpd.c \
+	$(SRC_DIR)/net.c \
 	$(SRC_DIR)/http.c \
 	$(SRC_DIR)/api.c
 
@@ -17,6 +18,7 @@ HDRS := \
 	$(SRC_DIR)/assets.h \
 	$(SRC_DIR)/util.h \
 	$(SRC_DIR)/mpd.h \
+	$(SRC_DIR)/net.h \
 	$(SRC_DIR)/http.h \
 	$(SRC_DIR)/api.h
 
@@ -53,16 +55,16 @@ $(BUILD_DIR)/assets_gen.o: $(BUILD_DIR)/assets_gen.c $(SRC_DIR)/assets.h | $(BUI
 hackjuke: $(OBJS)
 	$(CC) $(OBJS) $(LDFLAGS) -o $@
 
-tests/test_unit: tests/test_unit.c $(SRC_DIR)/util.c $(SRC_DIR)/mpd.c $(SRC_DIR)/util.h $(SRC_DIR)/mpd.h
-	$(CC) $(CFLAGS) -I$(SRC_DIR) tests/test_unit.c $(SRC_DIR)/util.c $(SRC_DIR)/mpd.c $(LDFLAGS) -o $@
+tests/test_unit: tests/test_unit.c $(SRC_DIR)/util.c $(SRC_DIR)/mpd.c $(SRC_DIR)/net.c $(SRC_DIR)/util.h $(SRC_DIR)/mpd.h $(SRC_DIR)/net.h
+	$(CC) $(CFLAGS) -I$(SRC_DIR) tests/test_unit.c $(SRC_DIR)/util.c $(SRC_DIR)/mpd.c $(SRC_DIR)/net.c $(LDFLAGS) -o $@
 
 test: hackjuke tests/test_unit
 	./tests/test_unit
 	./tests/test_e2e.sh
 
-asan: tests/test_unit.c $(SRC_DIR)/util.c $(SRC_DIR)/mpd.c $(SRC_DIR)/util.h $(SRC_DIR)/mpd.h | $(BUILD_DIR)
+asan: tests/test_unit.c $(SRC_DIR)/util.c $(SRC_DIR)/mpd.c $(SRC_DIR)/net.c $(SRC_DIR)/util.h $(SRC_DIR)/mpd.h $(SRC_DIR)/net.h | $(BUILD_DIR)
 	$(CC) -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -pthread -I$(SRC_DIR) \
-		tests/test_unit.c $(SRC_DIR)/util.c $(SRC_DIR)/mpd.c -pthread -o $(BUILD_DIR)/test_unit_asan
+		tests/test_unit.c $(SRC_DIR)/util.c $(SRC_DIR)/mpd.c $(SRC_DIR)/net.c -pthread -o $(BUILD_DIR)/test_unit_asan
 	./$(BUILD_DIR)/test_unit_asan
 
 install: hackjuke hackjuke.1

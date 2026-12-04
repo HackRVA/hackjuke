@@ -246,4 +246,76 @@ if "$HACKJUKE_BIN" -c "$TMPDIR_E2E/does_not_exist.css" >/dev/null 2>&1; then
     exit 1
 fi
 
+echo "[e2e] Checking spectator mode (-L / -X)..."
+SPEC_PORT=18082
+"$HACKJUKE_BIN" -b 127.0.0.1 -p "$SPEC_PORT" -H 127.0.0.1 -P "$MPD_PORT" -L 192.168.1.0/24 -X 127.0.0.1 -t 2 >"$TMPDIR_E2E/hj_spec.log" 2>&1 &
+HJ_PID=$!
+for _ in $(seq 1 40); do
+    if curl -sf "http://127.0.0.1:$SPEC_PORT/api/status" >/dev/null 2>&1; then
+        break
+    fi
+    sleep 0.1
+done
+
+SPEC_BASE="http://127.0.0.1:$SPEC_PORT"
+
+# Outside client via trusted proxy -> spectator mode
+EXT_STATUS="$(curl -sf -H 'X-Forwarded-For: 203.0.113.5' "$SPEC_BASE/api/status")"
+python3 - "$EXT_STATUS" <<'PY'
+import json, sys
+d = json.loads(sys.argv[1])
+assert d["ok"] is True
+assert d["can_control"] is False
+PY
+test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 203.0.113.5' "$SPEC_BASE/api/queue")" = "200"
+test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 203.0.113.5' "$SPEC_BASE/api/browse?path=")" = "200"
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Forwarded-For: 203.0.113.5' "$SPEC_BASE/api/stop")" = "403"
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Forwarded-For: 203.0.113.5' "$SPEC_BASE/api/queue/clear")" = "403"
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Forwarded-For: 203.0.113.5' "$SPEC_BASE/api/update")" = "403"
+
+# Spoofed leftmost XFF from external client -> still 403
+SPOOF_STATUS="$(curl -sf -H 'X-Forwarded-For: 192.168.1.50, 203.0.113.5' "$SPEC_BASE/api/status")"
+python3 - "$SPOOF_STATUS" <<'PY'
+import json, sys
+assert json.loads(sys.argv[1])["can_control"] is False
+PY
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Forwarded-For: 192.168.1.50, 203.0.113.5' "$SPEC_BASE/api/stop")" = "403"
+
+# LAN client via trusted proxy -> allowed
+LAN_STATUS="$(curl -sf -H 'X-Forwarded-For: 192.168.1.50' "$SPEC_BASE/api/status")"
+python3 - "$LAN_STATUS" <<'PY'
+import json, sys
+assert json.loads(sys.argv[1])["can_control"] is True
+PY
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Forwarded-For: 192.168.1.50' "$SPEC_BASE/api/stop")" = "200"
+
+kill -TERM "$HJ_PID"
+wait "$HJ_PID"
+HJ_PID=""
+
+# Without -X, proxy headers must be ignored even from localhost
+NOTRUST_PORT=18083
+"$HACKJUKE_BIN" -b 127.0.0.1 -p "$NOTRUST_PORT" -H 127.0.0.1 -P "$MPD_PORT" -L 10.0.0.0/8 -t 2 >"$TMPDIR_E2E/hj_notrust.log" 2>&1 &
+HJ_PID=$!
+for _ in $(seq 1 40); do
+    if curl -sf "http://127.0.0.1:$NOTRUST_PORT/api/status" >/dev/null 2>&1; then
+        break
+    fi
+    sleep 0.1
+done
+NOTRUST_STATUS="$(curl -sf -H 'X-Forwarded-For: 10.0.0.5' "http://127.0.0.1:$NOTRUST_PORT/api/status")"
+python3 - "$NOTRUST_STATUS" <<'PY'
+import json, sys
+assert json.loads(sys.argv[1])["can_control"] is False
+PY
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Forwarded-For: 10.0.0.5' "http://127.0.0.1:$NOTRUST_PORT/api/stop")" = "403"
+kill -TERM "$HJ_PID"
+wait "$HJ_PID"
+HJ_PID=""
+
+if "$HACKJUKE_BIN" -L "not-a-cidr" >/dev/null 2>&1; then
+    echo "Expected non-zero exit for invalid -L CIDR" >&2
+    exit 1
+fi
+
 echo "All E2E tests passed!"

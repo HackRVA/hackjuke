@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "http.h"
 
+#include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
 #include <netdb.h>
@@ -52,6 +53,7 @@ static const char *status_reason(int status) {
     switch (status) {
     case 200: return "OK";
     case 400: return "Bad Request";
+    case 403: return "Forbidden";
     case 404: return "Not Found";
     case 405: return "Method Not Allowed";
     case 413: return "Payload Too Large";
@@ -262,6 +264,26 @@ static int read_request(int fd, http_req_t *req, int *err_status, const char **e
                                   : sizeof(req->content_type) - 1;
                 memcpy(req->content_type, val, copy);
                 req->content_type[copy] = '\0';
+            } else if (klen == 15 && strncasecmp(cur, "X-Forwarded-For", 15) == 0) {
+                size_t cur_len = strlen(req->x_forwarded_for);
+                size_t sep = cur_len > 0 ? 2 : 0;
+                if (cur_len + sep + vlen < sizeof(req->x_forwarded_for)) {
+                    if (sep > 0) {
+                        memcpy(req->x_forwarded_for + cur_len, ", ", 2);
+                        cur_len += 2;
+                    }
+                    memcpy(req->x_forwarded_for + cur_len, val, vlen);
+                    req->x_forwarded_for[cur_len + vlen] = '\0';
+                } else {
+                    snprintf(req->x_forwarded_for, sizeof(req->x_forwarded_for), "invalid");
+                }
+            } else if (klen == 9 && strncasecmp(cur, "X-Real-IP", 9) == 0) {
+                if (vlen < sizeof(req->x_real_ip)) {
+                    memcpy(req->x_real_ip, val, vlen);
+                    req->x_real_ip[vlen] = '\0';
+                } else {
+                    snprintf(req->x_real_ip, sizeof(req->x_real_ip), "invalid");
+                }
             }
         }
         cur = next + 2;
@@ -311,6 +333,21 @@ static int read_request(int fd, http_req_t *req, int *err_status, const char **e
     return 0;
 }
 
+static void populate_peer_ip(int fd, http_req_t *req) {
+    struct sockaddr_storage ss;
+    socklen_t slen = sizeof(ss);
+    if (getpeername(fd, (struct sockaddr *)&ss, &slen) != 0) {
+        return;
+    }
+    if (ss.ss_family == AF_INET) {
+        const struct sockaddr_in *s4 = (const struct sockaddr_in *)&ss;
+        inet_ntop(AF_INET, &s4->sin_addr, req->peer_ip, sizeof(req->peer_ip));
+    } else if (ss.ss_family == AF_INET6) {
+        const struct sockaddr_in6 *s6 = (const struct sockaddr_in6 *)&ss;
+        inet_ntop(AF_INET6, &s6->sin6_addr, req->peer_ip, sizeof(req->peer_ip));
+    }
+}
+
 static void handle_client(http_server_t *srv, int fd) {
     struct timeval tv;
     tv.tv_sec = 5;
@@ -326,6 +363,7 @@ static void handle_client(http_server_t *srv, int fd) {
         close(fd);
         return;
     }
+    populate_peer_ip(fd, &req);
 
     http_res_t res;
     http_res_init(&res);

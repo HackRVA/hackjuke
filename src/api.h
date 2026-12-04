@@ -3,12 +3,15 @@
 
 #include "http.h"
 #include "mpd.h"
+#include "net.h"
 #include <stddef.h>
 
 typedef struct {
     mpd_client_t *mpd;
     char *theme_css;
     size_t theme_css_len;
+    net_cidr_list_t allow_control;
+    net_cidr_list_t trusted_proxies;
 } api_ctx_t;
 
 /* HTTP request dispatcher for static assets and API endpoints. */

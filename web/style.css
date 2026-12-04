@@ -120,6 +120,32 @@ html, body {
   background: var(--danger);
 }
 
+.badge-spectator {
+  color: var(--warn);
+  border-color: var(--warn);
+}
+
+.badge-spectator[hidden] {
+  display: none;
+}
+
+body.spectator .controls-row,
+body.spectator #btn-rescan,
+body.spectator .pane-actions,
+body.spectator .queue-edit-actions,
+body.spectator .lib-add-actions {
+  display: none;
+}
+
+body.spectator .seek-range {
+  pointer-events: none;
+}
+
+body.spectator .queue-row-main,
+body.spectator .lib-file-main {
+  cursor: default;
+}
+
 .panel {
   background: var(--panel);
   border: 1px solid var(--border);

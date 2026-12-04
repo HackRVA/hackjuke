@@ -61,13 +61,34 @@ static int append_song_json(strbuf_t *sb, const mpd_song_t *s) {
     return 0;
 }
 
-static void handle_status(mpd_client_t *mpd, http_res_t *res) {
+static int req_can_control(const api_ctx_t *ctx, const http_req_t *req) {
+    if (ctx->allow_control.count == 0) {
+        return 1;
+    }
+    net_ip_t client_ip;
+    if (net_resolve_client_ip(req->peer_ip, req->x_forwarded_for, req->x_real_ip,
+                              &ctx->trusted_proxies, &client_ip) != 0) {
+        return 0;
+    }
+    return net_cidr_list_contains(&ctx->allow_control, &client_ip);
+}
+
+static int require_control(const api_ctx_t *ctx, const http_req_t *req, http_res_t *res) {
+    if (req_can_control(ctx, req)) {
+        return 1;
+    }
+    respond_error(res, 403, "spectator mode: control restricted to local network", 0);
+    return 0;
+}
+
+static void handle_status(const api_ctx_t *ctx, const http_req_t *req, http_res_t *res) {
     mpd_status_t st;
     mpd_song_t cur;
     int has_cur = 0;
     char err[256] = {0};
+    int can_ctrl = req_can_control(ctx, req);
 
-    int rc = mpd_get_status_and_current(mpd, &st, &cur, &has_cur, err, sizeof(err));
+    int rc = mpd_get_status_and_current(ctx->mpd, &st, &cur, &has_cur, err, sizeof(err));
     if (rc != 0) {
         mpd_song_free(&cur);
         respond_error(res, rc == 1 ? 502 : 503, err, 1);
@@ -79,7 +100,9 @@ static void handle_status(mpd_client_t *mpd, http_res_t *res) {
     res->no_cache = 1;
     sb_reset(&res->body);
 
-    sb_append(&res->body, "{\"ok\":true,\"mpd_connected\":true,\"status\":{\"state\":");
+    sb_appendf(&res->body,
+               "{\"ok\":true,\"mpd_connected\":true,\"can_control\":%s,\"status\":{\"state\":",
+               can_ctrl ? "true" : "false");
     sb_append_json_str(&res->body, st.state);
     sb_appendf(&res->body,
                ",\"volume\":%d,\"repeat\":%d,\"random\":%d,\"single\":%d,\"consume\":%d,"
@@ -268,7 +291,7 @@ void api_handle_request(const http_req_t *req, http_res_t *res, void *user_ctx) 
             respond_error(res, 405, "method not allowed", 0);
             return;
         }
-        handle_status(mpd, res);
+        handle_status(ctx, req, res);
         return;
     }
     if (strcmp(p, "/api/queue") == 0) {
@@ -301,6 +324,7 @@ void api_handle_request(const http_req_t *req, http_res_t *res, void *user_ctx) 
 
     if (strcmp(p, "/api/play") == 0) {
         if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        if (!require_control(ctx, req, res)) return;
         char id_str[32] = {0};
         int found = req_get_param(req, "id", id_str, sizeof(id_str));
         if (found < 0) { respond_error(res, 400, "invalid 'id' parameter", 0); return; }
@@ -321,6 +345,7 @@ void api_handle_request(const http_req_t *req, http_res_t *res, void *user_ctx) 
 
     if (strcmp(p, "/api/pause") == 0) {
         if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        if (!require_control(ctx, req, res)) return;
         char st_str[32] = {0};
         int found = req_get_param(req, "state", st_str, sizeof(st_str));
         if (found < 0) { respond_error(res, 400, "invalid 'state' parameter", 0); return; }
@@ -338,24 +363,28 @@ void api_handle_request(const http_req_t *req, http_res_t *res, void *user_ctx) 
 
     if (strcmp(p, "/api/stop") == 0) {
         if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        if (!require_control(ctx, req, res)) return;
         finish_mpd_result(res, mpd_stop(mpd, err, sizeof(err)), err);
         return;
     }
 
     if (strcmp(p, "/api/next") == 0) {
         if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        if (!require_control(ctx, req, res)) return;
         finish_mpd_result(res, mpd_next(mpd, err, sizeof(err)), err);
         return;
     }
 
     if (strcmp(p, "/api/prev") == 0) {
         if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        if (!require_control(ctx, req, res)) return;
         finish_mpd_result(res, mpd_prev(mpd, err, sizeof(err)), err);
         return;
     }
 
     if (strcmp(p, "/api/seek") == 0) {
         if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        if (!require_control(ctx, req, res)) return;
         char t_str[64] = {0};
         if (req_get_param(req, "time", t_str, sizeof(t_str)) <= 0 || t_str[0] == '\0') {
             respond_error(res, 400, "missing 'time' parameter", 0);
@@ -372,6 +401,7 @@ void api_handle_request(const http_req_t *req, http_res_t *res, void *user_ctx) 
 
     if (strcmp(p, "/api/volume") == 0) {
         if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        if (!require_control(ctx, req, res)) return;
         char v_str[32] = {0};
         if (req_get_param(req, "vol", v_str, sizeof(v_str)) <= 0 || v_str[0] == '\0') {
             respond_error(res, 400, "missing 'vol' parameter", 0);
@@ -388,6 +418,7 @@ void api_handle_request(const http_req_t *req, http_res_t *res, void *user_ctx) 
 
     if (strcmp(p, "/api/mode") == 0) {
         if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        if (!require_control(ctx, req, res)) return;
         char mode[32] = {0};
         char st_str[32] = {0};
         if (req_get_param(req, "mode", mode, sizeof(mode)) <= 0 ||
@@ -406,6 +437,7 @@ void api_handle_request(const http_req_t *req, http_res_t *res, void *user_ctx) 
 
     if (strcmp(p, "/api/queue/add") == 0) {
         if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        if (!require_control(ctx, req, res)) return;
         char uri[1024] = {0};
         if (req_get_param(req, "uri", uri, sizeof(uri)) <= 0 || uri[0] == '\0') {
             respond_error(res, 400, "missing 'uri' parameter", 0);
@@ -426,6 +458,7 @@ void api_handle_request(const http_req_t *req, http_res_t *res, void *user_ctx) 
 
     if (strcmp(p, "/api/queue/delete") == 0) {
         if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        if (!require_control(ctx, req, res)) return;
         char id_str[32] = {0};
         if (req_get_param(req, "id", id_str, sizeof(id_str)) <= 0) {
             respond_error(res, 400, "missing 'id' parameter", 0);
@@ -442,6 +475,7 @@ void api_handle_request(const http_req_t *req, http_res_t *res, void *user_ctx) 
 
     if (strcmp(p, "/api/queue/move") == 0) {
         if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        if (!require_control(ctx, req, res)) return;
         char id_str[32] = {0};
         char to_str[32] = {0};
         if (req_get_param(req, "id", id_str, sizeof(id_str)) <= 0 ||
@@ -461,18 +495,21 @@ void api_handle_request(const http_req_t *req, http_res_t *res, void *user_ctx) 
 
     if (strcmp(p, "/api/queue/clear") == 0) {
         if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        if (!require_control(ctx, req, res)) return;
         finish_mpd_result(res, mpd_clear(mpd, err, sizeof(err)), err);
         return;
     }
 
     if (strcmp(p, "/api/queue/shuffle") == 0) {
         if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        if (!require_control(ctx, req, res)) return;
         finish_mpd_result(res, mpd_shuffle(mpd, err, sizeof(err)), err);
         return;
     }
 
     if (strcmp(p, "/api/update") == 0) {
         if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        if (!require_control(ctx, req, res)) return;
         finish_mpd_result(res, mpd_update(mpd, err, sizeof(err)), err);
         return;
     }

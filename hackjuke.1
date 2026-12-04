@@ -15,6 +15,10 @@ hackjuke \- lightweight web server frontend for MPD
 .IR pass ]
 .RB [ \-c
 .IR file ]
+.RB [ \-L
+.IR cidr ]
+.RB [ \-X
+.IR cidr ]
 .RB [ \-t
 .IR threads ]
 .RB [ \-h ]
@@ -76,6 +80,30 @@ Load a custom CSS stylesheet (up to 256 KiB) and serve it at
 after
 .BR /style.css .
 .TP
+.BI \-L " cidr"
+Restrict playback and queue control
+.RB ( POST
+endpoints) to clients matching
+.IR cidr
+(IPv4 or IPv6, with or without prefix length).
+May be specified multiple times.
+When at least one
+.B \-L
+option is given, clients outside those networks automatically see read-only
+Spectator Mode and receive HTTP 403 on control requests.
+.TP
+.BI \-X " cidr"
+Trust
+.B X-Forwarded-For
+and
+.B X-Real-IP
+headers when the TCP peer matches
+.IR cidr .
+May be specified multiple times.
+When evaluating
+.BR X-Forwarded-For ,
+addresses are walked from right to left until the first untrusted hop.
+.TP
 .BI \-t " threads"
 Number of HTTP worker threads, from
 .B 1
@@ -120,7 +148,9 @@ boolean field.
 .SS Read Endpoints (GET)
 .TP
 .B /api/status
-Return MPD connection state, playback status, and the currently loaded track.
+Return MPD connection state,
+.B can_control
+boolean, playback status, and the currently loaded track.
 Returns HTTP 503 if MPD is unreachable.
 .TP
 .B /api/queue
@@ -280,6 +310,15 @@ Serve a custom server-wide CSS theme file:
 .RS
 .nf
 hackjuke \-c /etc/hackjuke/theme.css
+.fi
+.RE
+.PP
+Enable LAN-only control behind a local reverse proxy (Spectator Mode for outside
+clients):
+.PP
+.RS
+.nf
+hackjuke \-b 127.0.0.1 \-p 8080 \-L 192.168.1.0/24 \-X 127.0.0.1
 .fi
 .RE
 .SH SEE ALSO

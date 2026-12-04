@@ -2,6 +2,7 @@
 #include "api.h"
 #include "http.h"
 #include "mpd.h"
+#include "net.h"
 #include "util.h"
 
 #include <errno.h>
@@ -76,6 +77,8 @@ static void print_usage(const char *prog) {
            "  -P <port>     MPD port (default: 6600 or $MPD_PORT)\n"
            "  -a <pass>     MPD password\n"
            "  -c <file>     Custom CSS theme file served at /theme.css\n"
+           "  -L <cidr>     Allow control only from CIDR (repeatable; enables Spectator Mode)\n"
+           "  -X <cidr>     Trust X-Forwarded-For / X-Real-IP from proxy CIDR (repeatable)\n"
            "  -t <threads>  Worker thread count 1..64 (default: 8)\n"
            "  -h            Show this help message\n",
            prog);
@@ -97,6 +100,8 @@ int main(int argc, char **argv) {
     char mpd_port[32] = "6600";
     char mpd_pass[128] = "";
     char theme_path[512] = "";
+    net_cidr_list_t allow_control = {0};
+    net_cidr_list_t trusted_proxies = {0};
     int threads = 8;
 
     const char *env_host = getenv("MPD_HOST");
@@ -119,7 +124,7 @@ int main(int argc, char **argv) {
     }
 
     int opt;
-    while ((opt = getopt(argc, argv, "b:p:H:P:a:c:t:h")) != -1) {
+    while ((opt = getopt(argc, argv, "b:p:H:P:a:c:L:X:t:h")) != -1) {
         switch (opt) {
         case 'b':
             snprintf(bind_host, sizeof(bind_host), "%s", optarg);
@@ -138,6 +143,18 @@ int main(int argc, char **argv) {
             break;
         case 'c':
             snprintf(theme_path, sizeof(theme_path), "%s", optarg);
+            break;
+        case 'L':
+            if (net_cidr_list_add(&allow_control, optarg) != 0) {
+                fprintf(stderr, "Invalid control CIDR '%s'\n", optarg);
+                return 1;
+            }
+            break;
+        case 'X':
+            if (net_cidr_list_add(&trusted_proxies, optarg) != 0) {
+                fprintf(stderr, "Invalid trusted proxy CIDR '%s'\n", optarg);
+                return 1;
+            }
             break;
         case 't': {
             int val = 0;
@@ -177,6 +194,8 @@ int main(int argc, char **argv) {
         .mpd = &mpd,
         .theme_css = theme_css,
         .theme_css_len = theme_css_len,
+        .allow_control = allow_control,
+        .trusted_proxies = trusted_proxies,
     };
 
     http_server_t srv;
@@ -193,6 +212,10 @@ int main(int argc, char **argv) {
     } else {
         printf("hackjuke listening on http://%s:%s (MPD: %s:%s, workers: %d)\n",
                bind_host, bind_port, mpd_host, mpd_port, threads);
+    }
+    if (allow_control.count > 0) {
+        printf("Spectator mode active (control CIDRs: %zu, trusted proxies: %zu)\n",
+               allow_control.count, trusted_proxies.count);
     }
     fflush(stdout);
 

@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "mpd.h"
+#include "net.h"
 #include "util.h"
 
 #include <assert.h>
@@ -212,6 +213,77 @@ static void test_mpd_parse_song_and_lists(void) {
     mpd_list_free(&list);
 }
 
+static void test_net_cidr_and_proxy(void) {
+    net_ip_t ip;
+    assert(net_parse_ip(" 192.168.1.42 ", &ip) == 0);
+    assert(ip.family == 2 || ip.family > 0);
+
+    /* IPv4-mapped IPv6 normalizes to IPv4 */
+    net_ip_t mapped;
+    assert(net_parse_ip("::ffff:192.168.1.42", &mapped) == 0);
+    assert(ip.family == mapped.family);
+    assert(memcmp(ip.addr, mapped.addr, 4) == 0);
+
+    assert(net_parse_ip("not-an-ip", &ip) == -1);
+    assert(net_parse_ip("", &ip) == -1);
+
+    net_cidr_t lan4;
+    assert(net_parse_cidr("192.168.1.0/24", &lan4) == 0);
+    assert(net_cidr_matches(&lan4, &mapped) == 1);
+    assert(net_parse_ip("192.168.2.1", &ip) == 0);
+    assert(net_cidr_matches(&lan4, &ip) == 0);
+
+    net_cidr_t host4;
+    assert(net_parse_cidr("10.0.5.9", &host4) == 0);
+    assert(host4.prefix_len == 32);
+    assert(net_parse_ip("10.0.5.9", &ip) == 0);
+    assert(net_cidr_matches(&host4, &ip) == 1);
+
+    net_cidr_t lan6;
+    assert(net_parse_cidr("fd00:1234::/32", &lan6) == 0);
+    assert(net_parse_ip("fd00:1234::99", &ip) == 0);
+    assert(net_cidr_matches(&lan6, &ip) == 1);
+    assert(net_parse_ip("fd00:9999::1", &ip) == 0);
+    assert(net_cidr_matches(&lan6, &ip) == 0);
+
+    assert(net_parse_cidr("192.168.1.0/33", &lan4) == -1);
+    assert(net_parse_cidr("fd00::/129", &lan6) == -1);
+
+    net_cidr_list_t proxies = {0};
+    assert(net_cidr_list_add(&proxies, "127.0.0.1") == 0);
+    assert(net_cidr_list_add(&proxies, "10.0.0.2") == 0);
+
+    /* Untrusted peer: proxy headers must be ignored */
+    assert(net_resolve_client_ip("203.0.113.7", "192.168.1.50", "192.168.1.50",
+                                 &proxies, &ip) == 0);
+    net_ip_t ext_expected;
+    assert(net_parse_ip("203.0.113.7", &ext_expected) == 0);
+    assert(ip.family == ext_expected.family && memcmp(ip.addr, ext_expected.addr, 4) == 0);
+
+    /* Trusted proxy: spoofed leftmost XFF must be defeated by walking right-to-left */
+    assert(net_resolve_client_ip("127.0.0.1", "192.168.1.50, 203.0.113.9", NULL,
+                                 &proxies, &ip) == 0);
+    net_ip_t ext9;
+    assert(net_parse_ip("203.0.113.9", &ext9) == 0);
+    assert(ip.family == ext9.family && memcmp(ip.addr, ext9.addr, 4) == 0);
+
+    /* Multi-hop trusted proxy chain stops at real client */
+    assert(net_resolve_client_ip("127.0.0.1", "192.168.1.50, 10.0.0.2", NULL,
+                                 &proxies, &ip) == 0);
+    net_ip_t lan50;
+    assert(net_parse_ip("192.168.1.50", &lan50) == 0);
+    assert(ip.family == lan50.family && memcmp(ip.addr, lan50.addr, 4) == 0);
+
+    /* X-Real-IP fallback */
+    assert(net_resolve_client_ip("127.0.0.1", "", "192.168.1.50",
+                                 &proxies, &ip) == 0);
+    assert(ip.family == lan50.family && memcmp(ip.addr, lan50.addr, 4) == 0);
+
+    /* Fail closed on malformed XFF from trusted proxy */
+    assert(net_resolve_client_ip("127.0.0.1", "192.168.1.50, garbage", NULL,
+                                 &proxies, &ip) == -1);
+}
+
 int main(void) {
     test_strbuf();
     test_json_str();
@@ -220,6 +292,7 @@ int main(void) {
     test_mpd_escape();
     test_mpd_parse_status();
     test_mpd_parse_song_and_lists();
+    test_net_cidr_and_proxy();
     printf("All unit tests passed!\n");
     return 0;
 }

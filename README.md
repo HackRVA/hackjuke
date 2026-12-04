@@ -17,6 +17,7 @@ All frontend assets (`index.html`, `style.css`, `app.js`, and `hackjuke-banner.j
   - Directory browser with breadcrumbs, folder queuing, and live library search
   - MPD database rescan trigger
   - Custom color themes via built-in presets, live color picker (`localStorage`), or server-side `-c <file>` stylesheet (`/theme.css`)
+  - Optional LAN-only control (`-L <cidr>`, `-X <proxy_cidr>`) with automatic read-only Spectator Mode for outside visitors
 
 ## Build
 
@@ -51,6 +52,8 @@ Options:
 - `-P <port>`: MPD port (default: `6600` or `$MPD_PORT`)
 - `-a <pass>`: MPD password (also supports `password@host` in `$MPD_HOST`)
 - `-c <file>`: Custom CSS theme file served at `/theme.css` (e.g. overriding `:root` CSS variables `--bg`, `--panel`, `--text`, `--accent`, `--danger`)
+- `-L <cidr>`: Allow playback/queue control only from matching CIDR (repeatable; clients outside enter read-only Spectator Mode and receive `403` on `POST /api/*`)
+- `-X <cidr>`: Trust `X-Forwarded-For` / `X-Real-IP` from matching reverse proxy CIDR (repeatable)
 - `-t <threads>`: HTTP worker thread count, `1..64` (default: `8`)
 - `-h`: Show help
 
@@ -60,12 +63,18 @@ Example:
 ./hackjuke -b 0.0.0.0 -p 8080 -H 127.0.0.1 -P 6600
 ```
 
+Example with LAN-only control behind a local reverse proxy (`jukebox.hackrva.org`):
+
+```sh
+./hackjuke -b 127.0.0.1 -p 8080 -L 192.168.1.0/24 -X 127.0.0.1
+```
+
 Then open `http://localhost:8080` in your browser.
 
 ## HTTP API
 
 Read endpoints (`GET`, `Cache-Control: no-store`):
-- `GET /api/status` — MPD connection state, playback status, and current track
+- `GET /api/status` — MPD connection state, `can_control` boolean, playback status, and current track
 - `GET /api/queue` — Current playback queue
 - `GET /api/browse?path=<dir>` — Subdirectories and files in MPD directory
 - `GET /api/search?q=<query>` — Case-insensitive tag/file search (`search any`)

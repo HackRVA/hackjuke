@@ -11,7 +11,8 @@
     isSeeking: false,
     isAdjustingVol: false,
     lastStatusFetchMs: 0,
-    baseElapsed: 0
+    baseElapsed: 0,
+    canControl: true
   };
 
   var THEME_STORAGE_KEY = "hackjuke_theme";
@@ -31,6 +32,7 @@
   var el = {
     badge: document.getElementById("mpd-badge"),
     badgeText: document.getElementById("mpd-badge-text"),
+    spectatorBadge: document.getElementById("spectator-badge"),
     btnTheme: document.getElementById("btn-theme"),
     themePanel: document.getElementById("theme-panel"),
     themeSelect: document.getElementById("theme-select"),
@@ -166,7 +168,7 @@
     var dur = st.duration > 0 ? st.duration : (cur && cur.duration > 0 ? cur.duration : 0);
     if (!state.isSeeking) {
       el.seekBar.max = String(dur > 0 ? dur : 100);
-      el.seekBar.disabled = dur <= 0 || st.state === "stop";
+      el.seekBar.disabled = !state.canControl || dur <= 0 || st.state === "stop";
       el.timeDuration.textContent = fmtTime(dur);
     }
 
@@ -209,8 +211,9 @@
       row.className = "list-row" + (song.id === currentId ? " active" : "");
 
       var main = document.createElement("div");
-      main.className = "row-main";
+      main.className = "row-main queue-row-main";
       main.addEventListener("click", function () {
+        if (!state.canControl) return;
         runAction(function () { return apiPost("/api/play", { id: song.id }); });
       });
 
@@ -270,9 +273,12 @@
         }, true);
       });
 
-      actions.appendChild(upBtn);
-      actions.appendChild(downBtn);
-      actions.appendChild(delBtn);
+      var editWrap = document.createElement("span");
+      editWrap.className = "row-actions queue-edit-actions";
+      editWrap.appendChild(upBtn);
+      editWrap.appendChild(downBtn);
+      editWrap.appendChild(delBtn);
+      actions.appendChild(editWrap);
 
       row.appendChild(main);
       row.appendChild(actions);
@@ -352,7 +358,7 @@
       actions.className = "row-actions";
 
       var addDirBtn = document.createElement("button");
-      addDirBtn.className = "btn btn-sm";
+      addDirBtn.className = "btn btn-sm lib-add-actions";
       addDirBtn.type = "button";
       addDirBtn.textContent = "+ Add Folder";
       addDirBtn.addEventListener("click", function () {
@@ -374,8 +380,9 @@
       row.className = "list-row";
 
       var main = document.createElement("div");
-      main.className = "row-main";
+      main.className = "row-main lib-file-main";
       main.addEventListener("click", function () {
+        if (!state.canControl) return;
         runAction(function () {
           return apiPost("/api/queue/add", { uri: song.file });
         }, true).then(function (ok) {
@@ -426,8 +433,11 @@
         }, true);
       });
 
-      actions.appendChild(addBtn);
-      actions.appendChild(playBtn);
+      var addWrap = document.createElement("span");
+      addWrap.className = "row-actions lib-add-actions";
+      addWrap.appendChild(addBtn);
+      addWrap.appendChild(playBtn);
+      actions.appendChild(addWrap);
 
       row.appendChild(main);
       row.appendChild(actions);
@@ -439,6 +449,9 @@
     try {
       var data = await apiGet("/api/status");
       var prevSongId = state.status ? state.status.songid : -1;
+      state.canControl = data.can_control !== false;
+      document.body.classList.toggle("spectator", !state.canControl);
+      el.spectatorBadge.hidden = state.canControl;
       state.status = data.status;
       state.current = data.current;
       state.baseElapsed = data.status.elapsed || 0;
