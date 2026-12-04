@@ -86,16 +86,19 @@ static void send_simple_error(int fd, int status, const char *msg) {
     if (blen < 0) blen = 0;
     if ((size_t)blen >= sizeof(body)) blen = (int)(sizeof(body) - 1);
 
-    char hdr[512];
+    char hdr[1024];
     int hlen = snprintf(hdr, sizeof(hdr),
                         "HTTP/1.1 %d %s\r\n"
                         "Content-Type: application/json; charset=utf-8\r\n"
                         "Content-Length: %d\r\n"
                         "Connection: close\r\n"
                         "X-Content-Type-Options: nosniff\r\n"
+                        "X-Frame-Options: DENY\r\n"
+                        "Referrer-Policy: no-referrer\r\n"
+                        "Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'\r\n"
                         "Cache-Control: no-store\r\n\r\n",
                         status, status_reason(status), blen);
-    if (hlen > 0) {
+    if (hlen > 0 && (size_t)hlen < sizeof(hdr)) {
         if (send_all(fd, hdr, (size_t)hlen) == 0 && blen > 0) {
             send_all(fd, body, (size_t)blen);
         }
@@ -301,9 +304,52 @@ static int read_request(int fd, http_req_t *req, int *err_status, const char **e
                         req->x_real_ip[0] = '\0';
                     }
                 }
+            } else if (klen == 4 && strncasecmp(cur, "Host", 4) == 0) {
+                if (req->has_host || vlen == 0 || vlen >= sizeof(req->host)) {
+                    req->host_invalid = 1;
+                    req->host[0] = '\0';
+                } else {
+                    memcpy(req->host, val, vlen);
+                    req->host[vlen] = '\0';
+                }
+                req->has_host = 1;
+            } else if (klen == 6 && strncasecmp(cur, "Origin", 6) == 0) {
+                if (req->has_origin || vlen == 0 || vlen >= sizeof(req->origin)) {
+                    req->origin_invalid = 1;
+                    req->origin[0] = '\0';
+                } else {
+                    memcpy(req->origin, val, vlen);
+                    req->origin[vlen] = '\0';
+                }
+                req->has_origin = 1;
+            } else if (klen == 14 && strncasecmp(cur, "Sec-Fetch-Site", 14) == 0) {
+                if (req->has_sec_fetch_site || vlen == 0 || vlen >= sizeof(req->sec_fetch_site)) {
+                    req->sec_fetch_site_invalid = 1;
+                    req->sec_fetch_site[0] = '\0';
+                } else {
+                    memcpy(req->sec_fetch_site, val, vlen);
+                    req->sec_fetch_site[vlen] = '\0';
+                }
+                req->has_sec_fetch_site = 1;
+            } else if (klen == 16 && strncasecmp(cur, "X-Requested-With", 16) == 0) {
+                if (vlen > 0) {
+                    size_t copy = vlen < sizeof(req->x_requested_with) - 1
+                                      ? vlen
+                                      : sizeof(req->x_requested_with) - 1;
+                    memcpy(req->x_requested_with, val, copy);
+                    req->x_requested_with[copy] = '\0';
+                    req->has_x_requested_with = 1;
+                }
             }
         }
         cur = next + 2;
+    }
+
+    if (req->host_invalid) {
+        free(hdr_buf);
+        *err_status = 400;
+        *err_msg = "invalid Host header";
+        return -1;
     }
 
     if ((size_t)content_length > HTTP_MAX_BODY_SIZE) {
@@ -399,6 +445,9 @@ static void handle_client(http_server_t *srv, int fd) {
                         "Content-Length: %zu\r\n"
                         "Connection: close\r\n"
                         "X-Content-Type-Options: nosniff\r\n"
+                        "X-Frame-Options: DENY\r\n"
+                        "Referrer-Policy: no-referrer\r\n"
+                        "Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'\r\n"
                         "%s\r\n",
                         res.status, status_reason(res.status),
                         res.content_type ? res.content_type : "application/octet-stream",

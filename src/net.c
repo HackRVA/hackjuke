@@ -4,7 +4,9 @@
 
 #include <arpa/inet.h>
 #include <ctype.h>
+#include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 static int is_v4_mapped(const unsigned char addr6[16]) {
     static const unsigned char v4_prefix[12] = {
@@ -214,4 +216,154 @@ int net_resolve_client_ip(const char *peer_ip_str, const char *xff, const char *
 
     *out = have_xff ? xff_ip : xri_ip;
     return 0;
+}
+
+static int parse_port_str(const char *s, int *port_out) {
+    if (!s || !*s) return -1;
+    long val = 0;
+    for (const char *p = s; *p; p++) {
+        if (*p < '0' || *p > '9') return -1;
+        val = val * 10 + (*p - '0');
+        if (val > 65535) return -1;
+    }
+    if (val < 1) return -1;
+    *port_out = (int)val;
+    return 0;
+}
+
+int net_extract_host(const char *authority, char *host_out, size_t host_out_sz, int *port_out) {
+    if (!authority || !*authority || !host_out || host_out_sz == 0) {
+        return -1;
+    }
+    for (const unsigned char *p = (const unsigned char *)authority; *p; p++) {
+        unsigned char c = *p;
+        if (c <= 0x20 || c >= 0x7f || c == '/' || c == '@' || c == '?' || c == '#') {
+            return -1;
+        }
+    }
+
+    const char *host_start = NULL;
+    size_t host_len = 0;
+    int port = 0;
+
+    if (authority[0] == '[') {
+        const char *close = strchr(authority + 1, ']');
+        if (!close) return -1;
+        host_start = authority + 1;
+        host_len = (size_t)(close - host_start);
+        if (host_len == 0 || host_len >= 64) return -1;
+
+        char v6buf[64];
+        memcpy(v6buf, host_start, host_len);
+        v6buf[host_len] = '\0';
+        unsigned char addr6[16];
+        if (inet_pton(AF_INET6, v6buf, addr6) != 1) {
+            return -1;
+        }
+
+        if (close[1] == ':') {
+            if (parse_port_str(close + 2, &port) != 0) return -1;
+        } else if (close[1] != '\0') {
+            return -1;
+        }
+    } else {
+        if (strchr(authority, '[') || strchr(authority, ']')) {
+            return -1;
+        }
+        const char *colon = strchr(authority, ':');
+        if (colon) {
+            if (strchr(colon + 1, ':')) return -1;
+            host_start = authority;
+            host_len = (size_t)(colon - authority);
+            if (parse_port_str(colon + 1, &port) != 0) return -1;
+        } else {
+            host_start = authority;
+            host_len = strlen(authority);
+        }
+    }
+
+    if (host_len == 0 || host_len >= host_out_sz) {
+        return -1;
+    }
+    for (size_t i = 0; i < host_len; i++) {
+        host_out[i] = (char)tolower((unsigned char)host_start[i]);
+    }
+    host_out[host_len] = '\0';
+    if (port_out) {
+        *port_out = port;
+    }
+    return 0;
+}
+
+int net_parse_origin_host(const char *origin, char *host_out, size_t host_out_sz, int *port_out) {
+    if (!origin || !host_out || host_out_sz == 0) return -1;
+    int def_port = 0;
+    const char *auth = NULL;
+    if (strncasecmp(origin, "http://", 7) == 0) {
+        def_port = 80;
+        auth = origin + 7;
+    } else if (strncasecmp(origin, "https://", 8) == 0) {
+        def_port = 443;
+        auth = origin + 8;
+    } else {
+        return -1;
+    }
+
+    int port = 0;
+    if (net_extract_host(auth, host_out, host_out_sz, &port) != 0) {
+        return -1;
+    }
+    if (port == 0) {
+        port = def_port;
+    }
+    if (port_out) {
+        *port_out = port;
+    }
+    return 0;
+}
+
+int net_host_list_add(net_host_list_t *list, const char *s) {
+    if (!list || list->count >= NET_MAX_HOSTS) return -1;
+    char host[NET_HOST_MAX_LEN];
+    int port = 0;
+    if (net_extract_host(s, host, sizeof(host), &port) != 0 || port != 0) {
+        return -1;
+    }
+    snprintf(list->items[list->count], NET_HOST_MAX_LEN, "%s", host);
+    list->count++;
+    return 0;
+}
+
+int net_host_list_contains(const net_host_list_t *list, const char *host_header) {
+    if (!list || !host_header) return 0;
+    char host[NET_HOST_MAX_LEN];
+    if (net_extract_host(host_header, host, sizeof(host), NULL) != 0) {
+        return 0;
+    }
+    for (size_t i = 0; i < list->count; i++) {
+        if (strcmp(list->items[i], host) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int net_origin_matches_host(const char *origin, const char *host_header) {
+    char ohost[NET_HOST_MAX_LEN];
+    char hhost[NET_HOST_MAX_LEN];
+    int oport = 0;
+    int hport = 0;
+    if (net_parse_origin_host(origin, ohost, sizeof(ohost), &oport) != 0) {
+        return 0;
+    }
+    if (net_extract_host(host_header, hhost, sizeof(hhost), &hport) != 0) {
+        return 0;
+    }
+    if (strcmp(ohost, hhost) != 0) {
+        return 0;
+    }
+    if (hport != 0) {
+        return oport == hport;
+    }
+    return oport == 80 || oport == 443;
 }

@@ -54,6 +54,7 @@ Options:
 - `-c <file>`: Custom CSS theme file served at `/theme.css` (e.g. overriding `:root` CSS variables `--bg`, `--panel`, `--text`, `--accent`, `--danger`)
 - `-L <cidr>`: Allow playback/queue control only from matching CIDR (repeatable; clients outside enter read-only Spectator Mode and receive `403` on `POST /api/*`)
 - `-X <cidr>`: Trust `X-Forwarded-For` / `X-Real-IP` from matching reverse proxy CIDR (repeatable; fails closed if headers are missing, malformed, trusted-only, or disagree)
+- `-A <host>`: Allow only matching HTTP `Host` headers (repeatable; defends against DNS rebinding)
 - `-t <threads>`: HTTP worker thread count, `1..64` (default: `8`)
 - `-h`: Show help
 
@@ -81,7 +82,7 @@ Read endpoints (`GET`, `Cache-Control: no-store`):
 - `GET /api/playlists` — Saved MPD playlists
 - `GET /api/playlists/tracks?name=<name>` — Tracks in a saved playlist
 
-Control endpoints (`POST`, `application/x-www-form-urlencoded` or query params):
+Control endpoints (`POST`, `application/x-www-form-urlencoded` or query params; requires a non-empty `X-Requested-With` header and enforces `Sec-Fetch-Site` / `Origin` CSRF checks):
 - `POST /api/play` (`id=<songid>` optional)
 - `POST /api/pause` (`state=0|1` optional, toggles if omitted)
 - `POST /api/stop`

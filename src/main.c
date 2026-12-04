@@ -79,6 +79,7 @@ static void print_usage(const char *prog) {
            "  -c <file>     Custom CSS theme file served at /theme.css\n"
            "  -L <cidr>     Allow control only from CIDR (repeatable; enables Spectator Mode)\n"
            "  -X <cidr>     Trust X-Forwarded-For / X-Real-IP from proxy CIDR (repeatable)\n"
+           "  -A <host>     Allow only matching Host headers (repeatable; DNS rebinding guard)\n"
            "  -t <threads>  Worker thread count 1..64 (default: 8)\n"
            "  -h            Show this help message\n",
            prog);
@@ -102,6 +103,7 @@ int main(int argc, char **argv) {
     char theme_path[512] = "";
     net_cidr_list_t allow_control = {0};
     net_cidr_list_t trusted_proxies = {0};
+    net_host_list_t allow_hosts = {0};
     int threads = 8;
 
     const char *env_host = getenv("MPD_HOST");
@@ -124,7 +126,7 @@ int main(int argc, char **argv) {
     }
 
     int opt;
-    while ((opt = getopt(argc, argv, "b:p:H:P:a:c:L:X:t:h")) != -1) {
+    while ((opt = getopt(argc, argv, "b:p:H:P:a:c:L:X:A:t:h")) != -1) {
         switch (opt) {
         case 'b':
             snprintf(bind_host, sizeof(bind_host), "%s", optarg);
@@ -153,6 +155,12 @@ int main(int argc, char **argv) {
         case 'X':
             if (net_cidr_list_add(&trusted_proxies, optarg) != 0) {
                 fprintf(stderr, "Invalid trusted proxy CIDR '%s'\n", optarg);
+                return 1;
+            }
+            break;
+        case 'A':
+            if (net_host_list_add(&allow_hosts, optarg) != 0) {
+                fprintf(stderr, "Invalid allowed host '%s'\n", optarg);
                 return 1;
             }
             break;
@@ -196,6 +204,7 @@ int main(int argc, char **argv) {
         .theme_css_len = theme_css_len,
         .allow_control = allow_control,
         .trusted_proxies = trusted_proxies,
+        .allow_hosts = allow_hosts,
     };
 
     http_server_t srv;
@@ -216,6 +225,9 @@ int main(int argc, char **argv) {
     if (allow_control.count > 0) {
         printf("Spectator mode active (control CIDRs: %zu, trusted proxies: %zu)\n",
                allow_control.count, trusted_proxies.count);
+    }
+    if (allow_hosts.count > 0) {
+        printf("Allowed Host headers: %zu\n", allow_hosts.count);
     }
     fflush(stdout);
 

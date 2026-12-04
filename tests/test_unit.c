@@ -308,6 +308,63 @@ static void test_net_cidr_and_proxy(void) {
     assert(net_resolve_client_ip("127.0.0.1", NULL, "127.0.0.1", &proxies, &ip) == -1);
 }
 
+static void test_net_host_and_origin(void) {
+    char host[NET_HOST_MAX_LEN];
+    int port = -1;
+
+    assert(net_extract_host("127.0.0.1", host, sizeof(host), &port) == 0);
+    assert(strcmp(host, "127.0.0.1") == 0 && port == 0);
+
+    assert(net_extract_host("JukeBox.Local:8080", host, sizeof(host), &port) == 0);
+    assert(strcmp(host, "jukebox.local") == 0 && port == 8080);
+
+    assert(net_extract_host("[::1]", host, sizeof(host), &port) == 0);
+    assert(strcmp(host, "::1") == 0 && port == 0);
+
+    assert(net_extract_host("[2001:DB8::1]:8443", host, sizeof(host), &port) == 0);
+    assert(strcmp(host, "2001:db8::1") == 0 && port == 8443);
+
+    assert(net_extract_host("", host, sizeof(host), &port) == -1);
+    assert(net_extract_host("example.com:0", host, sizeof(host), &port) == -1);
+    assert(net_extract_host("example.com:70000", host, sizeof(host), &port) == -1);
+    assert(net_extract_host("example.com:abc", host, sizeof(host), &port) == -1);
+    assert(net_extract_host("example.com/path", host, sizeof(host), &port) == -1);
+    assert(net_extract_host("user@example.com", host, sizeof(host), &port) == -1);
+    assert(net_extract_host("[::1", host, sizeof(host), &port) == -1);
+    assert(net_extract_host("::1", host, sizeof(host), &port) == -1);
+
+    assert(net_parse_origin_host("http://example.com", host, sizeof(host), &port) == 0);
+    assert(strcmp(host, "example.com") == 0 && port == 80);
+
+    assert(net_parse_origin_host("https://Example.COM:8443", host, sizeof(host), &port) == 0);
+    assert(strcmp(host, "example.com") == 0 && port == 8443);
+
+    assert(net_parse_origin_host("http://[::1]:8080", host, sizeof(host), &port) == 0);
+    assert(strcmp(host, "::1") == 0 && port == 8080);
+
+    assert(net_parse_origin_host("null", host, sizeof(host), &port) == -1);
+    assert(net_parse_origin_host("http://example.com/foo", host, sizeof(host), &port) == -1);
+    assert(net_parse_origin_host("http://user@example.com", host, sizeof(host), &port) == -1);
+    assert(net_parse_origin_host("ftp://example.com", host, sizeof(host), &port) == -1);
+
+    net_host_list_t hosts = {0};
+    assert(net_host_list_add(&hosts, "JukeBox.Local") == 0);
+    assert(net_host_list_add(&hosts, "[::1]") == 0);
+    assert(net_host_list_add(&hosts, "bad.host:8080") == -1);
+    assert(net_host_list_contains(&hosts, "jukebox.local:8080") == 1);
+    assert(net_host_list_contains(&hosts, "JUKEBOX.LOCAL") == 1);
+    assert(net_host_list_contains(&hosts, "[::1]:8080") == 1);
+    assert(net_host_list_contains(&hosts, "evil.example:8080") == 0);
+
+    assert(net_origin_matches_host("http://jukebox.local:8080", "JukeBox.Local:8080") == 1);
+    assert(net_origin_matches_host("http://jukebox.local", "jukebox.local") == 1);
+    assert(net_origin_matches_host("https://jukebox.local", "jukebox.local") == 1);
+    assert(net_origin_matches_host("http://[::1]:8080", "[::1]:8080") == 1);
+    assert(net_origin_matches_host("http://evil.example:8080", "jukebox.local:8080") == 0);
+    assert(net_origin_matches_host("http://jukebox.local:9090", "jukebox.local:8080") == 0);
+    assert(net_origin_matches_host("null", "jukebox.local:8080") == 0);
+}
+
 static void test_mpd_parse_playlists(void) {
     const char *raw =
         "playlist: Chill Mix\n"
@@ -338,6 +395,7 @@ int main(void) {
     test_mpd_parse_status();
     test_mpd_parse_song_and_lists();
     test_net_cidr_and_proxy();
+    test_net_host_and_origin();
     test_mpd_parse_playlists();
     printf("All unit tests passed!\n");
     return 0;

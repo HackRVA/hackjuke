@@ -5,6 +5,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 static void respond_error(http_res_t *res, int status, const char *msg, int include_mpd_flag) {
     res->status = status;
@@ -81,12 +82,63 @@ static int req_can_control(const api_ctx_t *ctx, const http_req_t *req) {
     return net_cidr_list_contains(&ctx->allow_control, &client_ip);
 }
 
-static int require_control(const api_ctx_t *ctx, const http_req_t *req, http_res_t *res) {
-    if (req_can_control(ctx, req)) {
-        return 1;
+static int is_trusted_proxy(const api_ctx_t *ctx, const http_req_t *req) {
+    if (ctx->trusted_proxies.count == 0) {
+        return 0;
     }
-    respond_error(res, 403, "spectator mode: control restricted to local network", 0);
-    return 0;
+    net_ip_t peer_ip;
+    if (net_parse_ip(req->peer_ip, &peer_ip) != 0) {
+        return 0;
+    }
+    return net_cidr_list_contains(&ctx->trusted_proxies, &peer_ip);
+}
+
+static int require_csrf_safe(const api_ctx_t *ctx, const http_req_t *req, http_res_t *res) {
+    if (!req->has_x_requested_with) {
+        respond_error(res, 403, "CSRF check failed: missing X-Requested-With header", 0);
+        return 0;
+    }
+    if (req->has_sec_fetch_site) {
+        if (req->sec_fetch_site_invalid ||
+            (strcasecmp(req->sec_fetch_site, "same-origin") != 0 &&
+             strcasecmp(req->sec_fetch_site, "none") != 0)) {
+            respond_error(res, 403, "CSRF check failed: cross-site request rejected", 0);
+            return 0;
+        }
+    }
+    if (req->has_origin) {
+        if (req->origin_invalid) {
+            respond_error(res, 403, "CSRF check failed: invalid Origin header", 0);
+            return 0;
+        }
+        char ohost[NET_HOST_MAX_LEN];
+        int oport = 0;
+        if (net_parse_origin_host(req->origin, ohost, sizeof(ohost), &oport) != 0) {
+            respond_error(res, 403, "CSRF check failed: invalid Origin header", 0);
+            return 0;
+        }
+        if (ctx->allow_hosts.count > 0) {
+            if (!net_host_list_contains(&ctx->allow_hosts, ohost)) {
+                respond_error(res, 403, "CSRF check failed: untrusted Origin host", 0);
+                return 0;
+            }
+        } else if (!is_trusted_proxy(ctx, req)) {
+            if (!req->has_host || req->host_invalid ||
+                !net_origin_matches_host(req->origin, req->host)) {
+                respond_error(res, 403, "CSRF check failed: Origin does not match Host", 0);
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+static int require_control(const api_ctx_t *ctx, const http_req_t *req, http_res_t *res) {
+    if (!req_can_control(ctx, req)) {
+        respond_error(res, 403, "spectator mode: control restricted to local network", 0);
+        return 0;
+    }
+    return require_csrf_safe(ctx, req, res);
 }
 
 static void handle_status(const api_ctx_t *ctx, const http_req_t *req, http_res_t *res) {
@@ -299,6 +351,14 @@ void api_handle_request(const http_req_t *req, http_res_t *res, void *user_ctx) 
     mpd_client_t *mpd = ctx->mpd;
     const char *p = req->path;
     const char *m = req->method;
+
+    if (ctx->allow_hosts.count > 0) {
+        if (!req->has_host || req->host_invalid ||
+            !net_host_list_contains(&ctx->allow_hosts, req->host)) {
+            respond_error(res, 403, "forbidden host header", 0);
+            return;
+        }
+    }
 
     /* Static assets */
     if (strcmp(p, "/") == 0 || strcmp(p, "/index.html") == 0) {

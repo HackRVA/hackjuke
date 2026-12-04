@@ -12,6 +12,7 @@ typedef struct {
     size_t theme_css_len;
     net_cidr_list_t allow_control;
     net_cidr_list_t trusted_proxies;
+    net_host_list_t allow_hosts;
 } api_ctx_t;
 
 /* HTTP request dispatcher for static assets and API endpoints. */

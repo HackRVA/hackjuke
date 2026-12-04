@@ -126,7 +126,10 @@
     var body = new URLSearchParams(params || {});
     var resp = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "X-Requested-With": "hackjuke"
+      },
       body: body.toString()
     });
     var data = await resp.json();

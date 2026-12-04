@@ -19,6 +19,8 @@ hackjuke \- lightweight web server frontend for MPD
 .IR cidr ]
 .RB [ \-X
 .IR cidr ]
+.RB [ \-A
+.IR host ]
 .RB [ \-t
 .IR threads ]
 .RB [ \-h ]
@@ -110,6 +112,14 @@ and
 .B X-Real-IP
 values, client resolution fails closed (Spectator Mode).
 .TP
+.BI \-A " host"
+Allow only requests whose HTTP
+.B Host
+header matches
+.I host
+(hostname or IP literal without port, case-insensitive).
+May be specified multiple times to defend against DNS rebinding.
+.TP
 .BI \-t " threads"
 Number of HTTP worker threads, from
 .B 1
@@ -180,6 +190,13 @@ List the tracks contained in saved playlist
 Parameters may be supplied as
 .B application/x-www-form-urlencoded
 form data or URL query parameters.
+Control requests must include a non-empty
+.B X-Requested-With
+header and pass
+.B Sec-Fetch-Site
+/
+.B Origin
+CSRF validation.
 .TP
 .B /api/play
 Start playback, or jump to queue item
