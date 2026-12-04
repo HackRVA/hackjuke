@@ -1,0 +1,455 @@
+#define _POSIX_C_SOURCE 200809L
+#include "api.h"
+#include "assets.h"
+#include "util.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static void respond_error(http_res_t *res, int status, const char *msg, int include_mpd_flag) {
+    res->status = status;
+    res->content_type = "application/json; charset=utf-8";
+    res->no_cache = 1;
+    sb_reset(&res->body);
+    sb_append(&res->body, "{\"ok\":false");
+    if (include_mpd_flag) {
+        sb_append(&res->body, ",\"mpd_connected\":false");
+    }
+    sb_append(&res->body, ",\"error\":");
+    sb_append_json_str(&res->body, msg ? msg : "unknown error");
+    sb_append(&res->body, "}");
+}
+
+static void finish_mpd_result(http_res_t *res, int rc, const char *err) {
+    if (rc == 0) {
+        http_res_set_json(res, 200, "{\"ok\":true}");
+    } else if (rc == -2) {
+        respond_error(res, 400, err, 0);
+    } else if (rc == 1) {
+        respond_error(res, 502, err, 0);
+    } else {
+        respond_error(res, 503, err, 0);
+    }
+}
+
+static int req_get_param(const http_req_t *req, const char *key, char *out, size_t out_size) {
+    if (req->body && req->body_len > 0) {
+        int found = query_get_param(req->body, key, out, out_size);
+        if (found != 0) {
+            return found;
+        }
+    }
+    if (req->query[0] != '\0') {
+        return query_get_param(req->query, key, out, out_size);
+    }
+    return 0;
+}
+
+static int append_song_json(strbuf_t *sb, const mpd_song_t *s) {
+    if (sb_append(sb, "{\"file\":") != 0) return -1;
+    if (sb_append_json_str(sb, s->file) != 0) return -1;
+    if (sb_append(sb, ",\"title\":") != 0) return -1;
+    if (sb_append_json_str(sb, s->title) != 0) return -1;
+    if (sb_append(sb, ",\"artist\":") != 0) return -1;
+    if (sb_append_json_str(sb, s->artist) != 0) return -1;
+    if (sb_append(sb, ",\"album\":") != 0) return -1;
+    if (sb_append_json_str(sb, s->album) != 0) return -1;
+    if (sb_appendf(sb, ",\"duration\":%.3f,\"id\":%d,\"pos\":%d}",
+                   s->duration, s->id, s->pos) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
+static void handle_status(mpd_client_t *mpd, http_res_t *res) {
+    mpd_status_t st;
+    mpd_song_t cur;
+    int has_cur = 0;
+    char err[256] = {0};
+
+    int rc = mpd_get_status_and_current(mpd, &st, &cur, &has_cur, err, sizeof(err));
+    if (rc != 0) {
+        mpd_song_free(&cur);
+        respond_error(res, rc == 1 ? 502 : 503, err, 1);
+        return;
+    }
+
+    res->status = 200;
+    res->content_type = "application/json; charset=utf-8";
+    res->no_cache = 1;
+    sb_reset(&res->body);
+
+    sb_append(&res->body, "{\"ok\":true,\"mpd_connected\":true,\"status\":{\"state\":");
+    sb_append_json_str(&res->body, st.state);
+    sb_appendf(&res->body,
+               ",\"volume\":%d,\"repeat\":%d,\"random\":%d,\"single\":%d,\"consume\":%d,"
+               "\"song\":%d,\"songid\":%d,\"elapsed\":%.3f,\"duration\":%.3f,"
+               "\"playlist\":%lld,\"playlistlength\":%d,\"updating_db\":%d},\"current\":",
+               st.volume, st.repeat, st.random, st.single, st.consume,
+               st.song, st.songid, st.elapsed, st.duration,
+               st.playlist, st.playlistlength, st.updating_db);
+
+    if (has_cur) {
+        append_song_json(&res->body, &cur);
+    } else {
+        sb_append(&res->body, "null");
+    }
+    sb_append(&res->body, "}");
+    mpd_song_free(&cur);
+}
+
+static void handle_queue(mpd_client_t *mpd, http_res_t *res) {
+    mpd_list_t list;
+    mpd_list_init(&list);
+    char err[256] = {0};
+
+    int rc = mpd_get_queue(mpd, &list, err, sizeof(err));
+    if (rc != 0) {
+        mpd_list_free(&list);
+        respond_error(res, rc == 1 ? 502 : 503, err, 0);
+        return;
+    }
+
+    res->status = 200;
+    res->content_type = "application/json; charset=utf-8";
+    res->no_cache = 1;
+    sb_reset(&res->body);
+    sb_append(&res->body, "{\"ok\":true,\"queue\":[");
+    for (size_t i = 0; i < list.song_count; i++) {
+        if (i > 0) sb_append(&res->body, ",");
+        append_song_json(&res->body, &list.songs[i]);
+    }
+    sb_append(&res->body, "]}");
+    mpd_list_free(&list);
+}
+
+static void handle_browse(mpd_client_t *mpd, const http_req_t *req, http_res_t *res) {
+    char path[1024] = {0};
+    int found = query_get_param(req->query, "path", path, sizeof(path));
+    if (found < 0) {
+        respond_error(res, 400, "invalid path parameter", 0);
+        return;
+    }
+
+    mpd_list_t list;
+    mpd_list_init(&list);
+    char err[256] = {0};
+    int rc = mpd_browse(mpd, path, &list, err, sizeof(err));
+    if (rc != 0) {
+        mpd_list_free(&list);
+        finish_mpd_result(res, rc, err);
+        return;
+    }
+
+    res->status = 200;
+    res->content_type = "application/json; charset=utf-8";
+    res->no_cache = 1;
+    sb_reset(&res->body);
+    sb_append(&res->body, "{\"ok\":true,\"path\":");
+    sb_append_json_str(&res->body, path);
+    sb_append(&res->body, ",\"directories\":[");
+    for (size_t i = 0; i < list.dir_count; i++) {
+        if (i > 0) sb_append(&res->body, ",");
+        sb_append_json_str(&res->body, list.dirs[i]);
+    }
+    sb_append(&res->body, "],\"files\":[");
+    for (size_t i = 0; i < list.song_count; i++) {
+        if (i > 0) sb_append(&res->body, ",");
+        append_song_json(&res->body, &list.songs[i]);
+    }
+    sb_append(&res->body, "]}");
+    mpd_list_free(&list);
+}
+
+static void handle_search(mpd_client_t *mpd, const http_req_t *req, http_res_t *res) {
+    char q[512] = {0};
+    int found = query_get_param(req->query, "q", q, sizeof(q));
+    if (found <= 0 || q[0] == '\0') {
+        respond_error(res, 400, "missing or invalid 'q' parameter", 0);
+        return;
+    }
+
+    mpd_list_t list;
+    mpd_list_init(&list);
+    char err[256] = {0};
+    int rc = mpd_search(mpd, q, &list, 250, err, sizeof(err));
+    if (rc != 0) {
+        mpd_list_free(&list);
+        finish_mpd_result(res, rc, err);
+        return;
+    }
+
+    res->status = 200;
+    res->content_type = "application/json; charset=utf-8";
+    res->no_cache = 1;
+    sb_reset(&res->body);
+    sb_append(&res->body, "{\"ok\":true,\"query\":");
+    sb_append_json_str(&res->body, q);
+    sb_append(&res->body, ",\"files\":[");
+    for (size_t i = 0; i < list.song_count; i++) {
+        if (i > 0) sb_append(&res->body, ",");
+        append_song_json(&res->body, &list.songs[i]);
+    }
+    sb_append(&res->body, "]}");
+    mpd_list_free(&list);
+}
+
+static int is_get_or_head(const char *method) {
+    return strcmp(method, "GET") == 0 || strcmp(method, "HEAD") == 0;
+}
+
+static int is_post(const char *method) {
+    return strcmp(method, "POST") == 0;
+}
+
+void api_handle_request(const http_req_t *req, http_res_t *res, void *user_ctx) {
+    mpd_client_t *mpd = (mpd_client_t *)user_ctx;
+    const char *p = req->path;
+    const char *m = req->method;
+
+    /* Static assets */
+    if (strcmp(p, "/") == 0 || strcmp(p, "/index.html") == 0) {
+        if (!is_get_or_head(m)) {
+            respond_error(res, 405, "method not allowed", 0);
+            return;
+        }
+        http_res_set_static(res, 200, "text/html; charset=utf-8",
+                            asset_index_html, asset_index_html_len);
+        return;
+    }
+    if (strcmp(p, "/style.css") == 0) {
+        if (!is_get_or_head(m)) {
+            respond_error(res, 405, "method not allowed", 0);
+            return;
+        }
+        http_res_set_static(res, 200, "text/css; charset=utf-8",
+                            asset_style_css, asset_style_css_len);
+        return;
+    }
+    if (strcmp(p, "/app.js") == 0) {
+        if (!is_get_or_head(m)) {
+            respond_error(res, 405, "method not allowed", 0);
+            return;
+        }
+        http_res_set_static(res, 200, "application/javascript; charset=utf-8",
+                            asset_app_js, asset_app_js_len);
+        return;
+    }
+
+    /* Read API endpoints */
+    if (strcmp(p, "/api/status") == 0) {
+        if (!is_get_or_head(m)) {
+            respond_error(res, 405, "method not allowed", 0);
+            return;
+        }
+        handle_status(mpd, res);
+        return;
+    }
+    if (strcmp(p, "/api/queue") == 0) {
+        if (!is_get_or_head(m)) {
+            respond_error(res, 405, "method not allowed", 0);
+            return;
+        }
+        handle_queue(mpd, res);
+        return;
+    }
+    if (strcmp(p, "/api/browse") == 0) {
+        if (!is_get_or_head(m)) {
+            respond_error(res, 405, "method not allowed", 0);
+            return;
+        }
+        handle_browse(mpd, req, res);
+        return;
+    }
+    if (strcmp(p, "/api/search") == 0) {
+        if (!is_get_or_head(m)) {
+            respond_error(res, 405, "method not allowed", 0);
+            return;
+        }
+        handle_search(mpd, req, res);
+        return;
+    }
+
+    /* Control API endpoints (POST only) */
+    char err[256] = {0};
+
+    if (strcmp(p, "/api/play") == 0) {
+        if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        char id_str[32] = {0};
+        int found = req_get_param(req, "id", id_str, sizeof(id_str));
+        if (found < 0) { respond_error(res, 400, "invalid 'id' parameter", 0); return; }
+        int rc;
+        if (found > 0 && id_str[0] != '\0') {
+            int id = 0;
+            if (parse_int(id_str, &id) != 0 || id < 0) {
+                respond_error(res, 400, "invalid 'id' parameter", 0);
+                return;
+            }
+            rc = mpd_playid(mpd, id, err, sizeof(err));
+        } else {
+            rc = mpd_play(mpd, err, sizeof(err));
+        }
+        finish_mpd_result(res, rc, err);
+        return;
+    }
+
+    if (strcmp(p, "/api/pause") == 0) {
+        if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        char st_str[32] = {0};
+        int found = req_get_param(req, "state", st_str, sizeof(st_str));
+        if (found < 0) { respond_error(res, 400, "invalid 'state' parameter", 0); return; }
+        int state = -1;
+        if (found > 0 && st_str[0] != '\0') {
+            if (parse_int(st_str, &state) != 0 || (state != 0 && state != 1)) {
+                respond_error(res, 400, "'state' must be 0 or 1", 0);
+                return;
+            }
+        }
+        int rc = mpd_pause(mpd, state, err, sizeof(err));
+        finish_mpd_result(res, rc, err);
+        return;
+    }
+
+    if (strcmp(p, "/api/stop") == 0) {
+        if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        finish_mpd_result(res, mpd_stop(mpd, err, sizeof(err)), err);
+        return;
+    }
+
+    if (strcmp(p, "/api/next") == 0) {
+        if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        finish_mpd_result(res, mpd_next(mpd, err, sizeof(err)), err);
+        return;
+    }
+
+    if (strcmp(p, "/api/prev") == 0) {
+        if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        finish_mpd_result(res, mpd_prev(mpd, err, sizeof(err)), err);
+        return;
+    }
+
+    if (strcmp(p, "/api/seek") == 0) {
+        if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        char t_str[64] = {0};
+        if (req_get_param(req, "time", t_str, sizeof(t_str)) <= 0 || t_str[0] == '\0') {
+            respond_error(res, 400, "missing 'time' parameter", 0);
+            return;
+        }
+        double sec = 0.0;
+        if (parse_double(t_str, &sec) != 0 || sec < 0.0) {
+            respond_error(res, 400, "'time' must be a non-negative number", 0);
+            return;
+        }
+        finish_mpd_result(res, mpd_seek(mpd, sec, err, sizeof(err)), err);
+        return;
+    }
+
+    if (strcmp(p, "/api/volume") == 0) {
+        if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        char v_str[32] = {0};
+        if (req_get_param(req, "vol", v_str, sizeof(v_str)) <= 0 || v_str[0] == '\0') {
+            respond_error(res, 400, "missing 'vol' parameter", 0);
+            return;
+        }
+        int vol = 0;
+        if (parse_int(v_str, &vol) != 0 || vol < 0 || vol > 100) {
+            respond_error(res, 400, "'vol' must be an integer 0..100", 0);
+            return;
+        }
+        finish_mpd_result(res, mpd_setvol(mpd, vol, err, sizeof(err)), err);
+        return;
+    }
+
+    if (strcmp(p, "/api/mode") == 0) {
+        if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        char mode[32] = {0};
+        char st_str[32] = {0};
+        if (req_get_param(req, "mode", mode, sizeof(mode)) <= 0 ||
+            req_get_param(req, "state", st_str, sizeof(st_str)) <= 0) {
+            respond_error(res, 400, "missing 'mode' or 'state' parameter", 0);
+            return;
+        }
+        int state = 0;
+        if (parse_int(st_str, &state) != 0 || (state != 0 && state != 1)) {
+            respond_error(res, 400, "'state' must be 0 or 1", 0);
+            return;
+        }
+        finish_mpd_result(res, mpd_set_mode(mpd, mode, state, err, sizeof(err)), err);
+        return;
+    }
+
+    if (strcmp(p, "/api/queue/add") == 0) {
+        if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        char uri[1024] = {0};
+        if (req_get_param(req, "uri", uri, sizeof(uri)) <= 0 || uri[0] == '\0') {
+            respond_error(res, 400, "missing 'uri' parameter", 0);
+            return;
+        }
+        char play_str[16] = {0};
+        int play_now = 0;
+        if (req_get_param(req, "play", play_str, sizeof(play_str)) > 0) {
+            if (strcmp(play_str, "1") == 0 || strcmp(play_str, "true") == 0) {
+                play_now = 1;
+            }
+        }
+        int rc = play_now ? mpd_add_and_play(mpd, uri, err, sizeof(err))
+                          : mpd_add(mpd, uri, err, sizeof(err));
+        finish_mpd_result(res, rc, err);
+        return;
+    }
+
+    if (strcmp(p, "/api/queue/delete") == 0) {
+        if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        char id_str[32] = {0};
+        if (req_get_param(req, "id", id_str, sizeof(id_str)) <= 0) {
+            respond_error(res, 400, "missing 'id' parameter", 0);
+            return;
+        }
+        int id = 0;
+        if (parse_int(id_str, &id) != 0 || id < 0) {
+            respond_error(res, 400, "invalid 'id' parameter", 0);
+            return;
+        }
+        finish_mpd_result(res, mpd_deleteid(mpd, id, err, sizeof(err)), err);
+        return;
+    }
+
+    if (strcmp(p, "/api/queue/move") == 0) {
+        if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        char id_str[32] = {0};
+        char to_str[32] = {0};
+        if (req_get_param(req, "id", id_str, sizeof(id_str)) <= 0 ||
+            req_get_param(req, "to", to_str, sizeof(to_str)) <= 0) {
+            respond_error(res, 400, "missing 'id' or 'to' parameter", 0);
+            return;
+        }
+        int id = 0, to_pos = 0;
+        if (parse_int(id_str, &id) != 0 || id < 0 ||
+            parse_int(to_str, &to_pos) != 0 || to_pos < 0) {
+            respond_error(res, 400, "invalid 'id' or 'to' parameter", 0);
+            return;
+        }
+        finish_mpd_result(res, mpd_moveid(mpd, id, to_pos, err, sizeof(err)), err);
+        return;
+    }
+
+    if (strcmp(p, "/api/queue/clear") == 0) {
+        if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        finish_mpd_result(res, mpd_clear(mpd, err, sizeof(err)), err);
+        return;
+    }
+
+    if (strcmp(p, "/api/queue/shuffle") == 0) {
+        if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        finish_mpd_result(res, mpd_shuffle(mpd, err, sizeof(err)), err);
+        return;
+    }
+
+    if (strcmp(p, "/api/update") == 0) {
+        if (!is_post(m)) { respond_error(res, 405, "method not allowed", 0); return; }
+        finish_mpd_result(res, mpd_update(mpd, err, sizeof(err)), err);
+        return;
+    }
+
+    respond_error(res, 404, "not found", 0);
+}

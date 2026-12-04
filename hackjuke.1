@@ -1,0 +1,241 @@
+.TH HACKJUKE 1 "December 2026" "hackjuke" "User Commands"
+.SH NAME
+hackjuke \- lightweight web server frontend for MPD
+.SH SYNOPSIS
+.B hackjuke
+.RB [ \-b
+.IR host ]
+.RB [ \-p
+.IR port ]
+.RB [ \-H
+.IR host ]
+.RB [ \-P
+.IR port ]
+.RB [ \-a
+.IR pass ]
+.RB [ \-t
+.IR threads ]
+.RB [ \-h ]
+.SH DESCRIPTION
+.B hackjuke
+is a standalone, zero-dependency C11/POSIX HTTP server and web interface for
+controlling a Music Player Daemon
+.RB ( mpd (1))
+as a shared hackerspace jukebox.
+All web frontend assets are compiled directly into the executable, so no
+external runtime files or libraries are required.
+.PP
+Incoming HTTP requests are handled by a fixed-size worker thread pool and
+translated into commands over a mutex-protected, persistent MPD connection
+(TCP or Unix domain socket) with automatic single-retry reconnection on stale
+sockets.
+.SH OPTIONS
+.TP
+.BI \-b " host"
+HTTP bind address.
+Defaults to
+.BR 0.0.0.0 .
+.TP
+.BI \-p " port"
+HTTP listen port.
+Defaults to
+.BR 8080 .
+.TP
+.BI \-H " host"
+MPD host address or Unix domain socket path (any value starting with
+.BR / ).
+Defaults to
+.B MPD_HOST
+if set, otherwise
+.BR 127.0.0.1 .
+.TP
+.BI \-P " port"
+MPD TCP port.
+Defaults to
+.B MPD_PORT
+if set, otherwise
+.BR 6600 .
+Ignored when
+.I host
+is a Unix domain socket path.
+.TP
+.BI \-a " pass"
+MPD authentication password.
+Passing secrets on the command line may expose them in local process listings;
+prefer setting
+.B MPD_HOST
+with
+.I password@host
+syntax when possible.
+.TP
+.BI \-t " threads"
+Number of HTTP worker threads, from
+.B 1
+to
+.BR 64 .
+Defaults to
+.BR 8 .
+.TP
+.B \-h
+Print a usage summary to standard output and exit.
+.SH ENVIRONMENT
+.TP
+.B MPD_HOST
+Default MPD host or Unix socket path.
+Supports
+.I password@host
+syntax to provide an authentication password alongside the host or socket path.
+Overridden by
+.B \-H
+(and
+.B \-a
+for the password).
+.TP
+.B MPD_PORT
+Default MPD TCP port.
+Overridden by
+.BR \-P .
+.SH HTTP API
+Static frontend assets are served at
+.BR / ,
+.BR /index.html ,
+.BR /style.css ,
+and
+.BR /app.js .
+JSON API responses include
+.B Cache-Control: no-store
+and an
+.B ok
+boolean field.
+.SS Read Endpoints (GET)
+.TP
+.B /api/status
+Return MPD connection state, playback status, and the currently loaded track.
+Returns HTTP 503 if MPD is unreachable.
+.TP
+.B /api/queue
+Return the current playback queue.
+.TP
+.BI /api/browse?path= dir
+List subdirectories and audio files under
+.I dir
+(or the library root when omitted/empty).
+.TP
+.BI /api/search?q= query
+Search the MPD library by tag metadata and filename (up to 250 matches).
+.SS Control Endpoints (POST)
+Parameters may be supplied as
+.B application/x-www-form-urlencoded
+form data or URL query parameters.
+.TP
+.B /api/play
+Start playback, or jump to queue item
+.BI id= songid
+if provided.
+.TP
+.B /api/pause
+Set pause state with
+.BI state= 0|1
+(or toggle pause when omitted).
+.TP
+.B /api/stop
+Stop playback.
+.TP
+.B /api/next
+Advance to the next track in the queue.
+.TP
+.B /api/prev
+Return to the previous track in the queue.
+.TP
+.B /api/seek
+Seek within the current track using
+.BI time= seconds\c
+\&.
+.TP
+.B /api/volume
+Set software/hardware mixer volume using
+.BI vol= 0..100\c
+\&.
+.TP
+.B /api/mode
+Toggle a playback mode using
+.BI mode= repeat|random|consume|single
+and
+.BI state= 0|1\c
+\&.
+.TP
+.B /api/queue/add
+Append
+.BI uri= path
+(a file or directory) to the queue.
+If
+.B play=1
+is provided, immediately play the newly added track.
+.TP
+.B /api/queue/delete
+Remove queue item
+.BI id= songid\c
+\&.
+.TP
+.B /api/queue/move
+Move queue item
+.BI id= songid
+to zero-based index
+.BI to= pos\c
+\&.
+.TP
+.B /api/queue/clear
+Clear the playback queue.
+.TP
+.B /api/queue/shuffle
+Shuffle the playback queue.
+.TP
+.B /api/update
+Trigger an asynchronous MPD music database rescan.
+.SH SIGNALS
+.TP
+.BR SIGINT ", " SIGTERM
+Stop accepting new connections, drain active worker threads, close the MPD
+socket, and exit cleanly.
+.TP
+.B SIGPIPE
+Ignored so closed client or MPD sockets do not terminate the process.
+.SH EXIT STATUS
+.TP
+.B 0
+Clean shutdown on
+.BR SIGINT / SIGTERM ,
+or after
+.BR \-h .
+.TP
+.B 1
+Invalid command-line arguments, socket bind failure, or initialization error.
+.SH EXAMPLES
+Start
+.B hackjuke
+on port 8080 connecting to a local MPD instance:
+.PP
+.RS
+.nf
+hackjuke \-b 0.0.0.0 \-p 8080 \-H 127.0.0.1 \-P 6600
+.fi
+.RE
+.PP
+Connect to an MPD Unix socket with password authentication via the environment:
+.PP
+.RS
+.nf
+MPD_HOST="secret@/run/mpd/socket" hackjuke \-b 127.0.0.1 \-p 8080
+.fi
+.RE
+.PP
+Bind only to loopback behind a reverse proxy with 16 worker threads:
+.PP
+.RS
+.nf
+hackjuke \-b 127.0.0.1 \-p 8080 \-t 16
+.fi
+.RE
+.SH SEE ALSO
+.BR mpd (1),
+.BR mpc (1)

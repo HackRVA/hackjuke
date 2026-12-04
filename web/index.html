@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HackJuke</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">&gt;_</span>
+        <h1>HACKJUKE</h1>
+        <span id="mpd-badge" class="badge badge-offline">
+          <span class="dot"></span>
+          <span id="mpd-badge-text">Connecting...</span>
+        </span>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-rescan" class="btn btn-secondary" type="button">Rescan DB</button>
+      </div>
+    </header>
+
+    <section class="now-playing panel">
+      <div class="np-info">
+        <div class="np-meta">
+          <div id="np-title" class="np-title">Nothing Playing</div>
+          <div id="np-sub" class="np-sub">Add tracks from the library to get started</div>
+        </div>
+        <div id="np-state" class="np-state">STOPPED</div>
+      </div>
+
+      <div class="seek-row">
+        <span id="time-elapsed" class="time-label">0:00</span>
+        <input id="seek-bar" class="range seek-range" type="range" min="0" max="100" step="0.5" value="0" aria-label="Seek">
+        <span id="time-duration" class="time-label">0:00</span>
+      </div>
+
+      <div class="controls-row">
+        <div class="transport">
+          <button id="btn-prev" class="btn btn-icon" type="button" title="Previous">&#9198; Prev</button>
+          <button id="btn-playpause" class="btn btn-primary" type="button">&#9654; Play</button>
+          <button id="btn-stop" class="btn btn-icon" type="button" title="Stop">&#9632; Stop</button>
+          <button id="btn-next" class="btn btn-icon" type="button" title="Next">Next &#9197;</button>
+        </div>
+
+        <div class="volume-wrap">
+          <label for="vol-slider" class="vol-label">Vol</label>
+          <input id="vol-slider" class="range vol-range" type="range" min="0" max="100" step="1" value="50" aria-label="Volume">
+          <span id="vol-value" class="vol-value">--%</span>
+        </div>
+
+        <div class="modes">
+          <button class="btn btn-mode" data-mode="repeat" type="button">Repeat</button>
+          <button class="btn btn-mode" data-mode="random" type="button">Random</button>
+          <button class="btn btn-mode" data-mode="consume" type="button">Consume</button>
+          <button class="btn btn-mode" data-mode="single" type="button">Single</button>
+        </div>
+      </div>
+    </section>
+
+    <main class="panes">
+      <section class="panel pane">
+        <div class="pane-header">
+          <div class="pane-title-wrap">
+            <h2>Queue</h2>
+            <span id="queue-count" class="count-pill">0</span>
+          </div>
+          <div class="pane-actions">
+            <button id="btn-shuffle" class="btn btn-secondary btn-sm" type="button">Shuffle</button>
+            <button id="btn-clear" class="btn btn-danger btn-sm" type="button">Clear</button>
+          </div>
+        </div>
+        <div id="queue-list" class="item-list" role="list"></div>
+      </section>
+
+      <section class="panel pane">
+        <div class="pane-header">
+          <div class="pane-title-wrap">
+            <h2>Library</h2>
+          </div>
+          <div class="search-wrap">
+            <input id="search-input" class="search-input" type="search" placeholder="Search artist, title, album..." aria-label="Search library">
+            <button id="btn-search-clear" class="btn btn-secondary btn-sm" type="button">Clear</button>
+          </div>
+        </div>
+        <div id="breadcrumbs" class="breadcrumbs"></div>
+        <div id="library-list" class="item-list" role="list"></div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
