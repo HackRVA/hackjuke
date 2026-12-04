@@ -1,8 +1,10 @@
 # Hack Juke
 
+![HackJuke Banner](hackjuke-banner.jpeg)
+
 A lightweight, zero-dependency C11/POSIX web server and web UI for controlling an [MPD (Music Player Daemon)](https://www.musicpd.org/) as a hackerspace jukebox.
 
-All frontend assets (`index.html`, `style.css`, `app.js`) are compiled directly into the `hackjuke` binary at build time so it can be deployed as a single self-contained executable.
+All frontend assets (`index.html`, `style.css`, `app.js`, and `hackjuke-banner.jpeg`) are compiled directly into the `hackjuke` binary at build time so it can be deployed as a single self-contained executable.
 
 ## Features
 

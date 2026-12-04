@@ -11,17 +11,22 @@ static int embed_asset(FILE *out, const char *sym, const char *path) {
         return -1;
     }
 
-    fprintf(out, "const unsigned char %s[] = {", sym);
+    fprintf(out, "const unsigned char %s[] =\n    \"", sym);
 
-    unsigned char buf[4096];
+    unsigned char buf[8192];
     size_t total = 0;
     size_t n;
     while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
         for (size_t i = 0; i < n; i++) {
-            if (total % 16 == 0) {
-                fputs("\n    ", out);
+            if (total > 0 && (total % 64) == 0) {
+                fputs("\"\n    \"", out);
             }
-            fprintf(out, "0x%02x,", buf[i]);
+            unsigned char c = buf[i];
+            if (c >= 0x20 && c <= 0x7e && c != '"' && c != '\\' && c != '?') {
+                fputc(c, out);
+            } else {
+                fprintf(out, "\\%03o", (unsigned int)c);
+            }
             total++;
         }
     }
@@ -33,10 +38,7 @@ static int embed_asset(FILE *out, const char *sym, const char *path) {
     }
     fclose(in);
 
-    if (total == 0) {
-        fputs("0x00", out);
-    }
-    fputs("\n};\n", out);
+    fputs("\";\n", out);
     fprintf(out, "const size_t %s_len = %zu;\n\n", sym, total);
     return 0;
 }

@@ -12,4 +12,7 @@ extern const size_t asset_style_css_len;
 extern const unsigned char asset_app_js[];
 extern const size_t asset_app_js_len;
 
+extern const unsigned char asset_banner_jpeg[];
+extern const size_t asset_banner_jpeg_len;
+
 #endif

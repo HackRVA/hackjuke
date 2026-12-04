@@ -41,6 +41,19 @@ html, body {
   gap: 16px;
 }
 
+.banner {
+  border-radius: var(--radius);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.banner-img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
 .topbar {
   display: flex;
   align-items: center;

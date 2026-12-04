@@ -252,6 +252,15 @@ void api_handle_request(const http_req_t *req, http_res_t *res, void *user_ctx) 
                             asset_app_js, asset_app_js_len);
         return;
     }
+    if (strcmp(p, "/hackjuke-banner.jpeg") == 0) {
+        if (!is_get_or_head(m)) {
+            respond_error(res, 405, "method not allowed", 0);
+            return;
+        }
+        http_res_set_static(res, 200, "image/jpeg",
+                            asset_banner_jpeg, asset_banner_jpeg_len);
+        return;
+    }
 
     /* Read API endpoints */
     if (strcmp(p, "/api/status") == 0) {
