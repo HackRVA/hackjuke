@@ -105,6 +105,29 @@
     return parts.join(" — ");
   }
 
+  function buildSongSub(song) {
+    var sub = document.createElement("div");
+    sub.className = "row-sub row-sub-meta";
+    var hasDur = song && song.duration > 0;
+    var subText = songSub(song);
+
+    if (hasDur) {
+      var dur = document.createElement("span");
+      dur.className = "row-dur";
+      dur.textContent = fmtTime(song.duration);
+      sub.appendChild(dur);
+    }
+
+    if (subText) {
+      var text = document.createElement("span");
+      text.className = "row-sub-text";
+      text.textContent = hasDur ? ("\u00B7 " + subText) : subText;
+      sub.appendChild(text);
+    }
+
+    return sub;
+  }
+
   function fmtTime(sec) {
     if (!isFinite(sec) || sec < 0) sec = 0;
     var whole = Math.floor(sec);
@@ -231,22 +254,13 @@
       title.className = "row-title";
       title.textContent = (idx + 1) + ". " + songLabel(song);
 
-      var sub = document.createElement("div");
-      sub.className = "row-sub";
-      sub.textContent = songSub(song);
+      var sub = buildSongSub(song);
 
       main.appendChild(title);
       main.appendChild(sub);
 
       var actions = document.createElement("div");
-      actions.className = "row-actions";
-
-      if (song.duration > 0) {
-        var dur = document.createElement("span");
-        dur.className = "row-dur";
-        dur.textContent = fmtTime(song.duration);
-        actions.appendChild(dur);
-      }
+      actions.className = "row-actions row-actions-queue queue-edit-actions";
 
       var upBtn = document.createElement("button");
       upBtn.className = "btn btn-sm";
@@ -283,15 +297,12 @@
         }, true);
       });
 
-      var editWrap = document.createElement("span");
-      editWrap.className = "row-actions queue-edit-actions";
-      editWrap.appendChild(upBtn);
-      editWrap.appendChild(downBtn);
-      editWrap.appendChild(delBtn);
-      actions.appendChild(editWrap);
+      actions.appendChild(upBtn);
+      actions.appendChild(downBtn);
+      actions.appendChild(delBtn);
 
-      row.appendChild(main);
       row.appendChild(actions);
+      row.appendChild(main);
       el.queueList.appendChild(row);
     });
   }
@@ -423,10 +434,10 @@
       main.appendChild(sub);
 
       var actions = document.createElement("div");
-      actions.className = "row-actions";
+      actions.className = "row-actions row-actions-lib lib-add-actions";
 
       var addDirBtn = document.createElement("button");
-      addDirBtn.className = "btn btn-sm lib-add-actions";
+      addDirBtn.className = "btn btn-sm";
       addDirBtn.type = "button";
       addDirBtn.textContent = "+ Add Folder";
       addDirBtn.addEventListener("click", function () {
@@ -438,8 +449,8 @@
       });
 
       actions.appendChild(addDirBtn);
-      row.appendChild(main);
       row.appendChild(actions);
+      row.appendChild(main);
       el.libraryList.appendChild(row);
     });
 
@@ -462,22 +473,13 @@
       title.className = "row-title";
       title.textContent = songLabel(song);
 
-      var sub = document.createElement("div");
-      sub.className = "row-sub";
-      sub.textContent = songSub(song);
+      var sub = buildSongSub(song);
 
       main.appendChild(title);
       main.appendChild(sub);
 
       var actions = document.createElement("div");
-      actions.className = "row-actions";
-
-      if (song.duration > 0) {
-        var dur = document.createElement("span");
-        dur.className = "row-dur";
-        dur.textContent = fmtTime(song.duration);
-        actions.appendChild(dur);
-      }
+      actions.className = "row-actions row-actions-lib lib-add-actions";
 
       var addBtn = document.createElement("button");
       addBtn.className = "btn btn-sm";
@@ -501,14 +503,11 @@
         }, true);
       });
 
-      var addWrap = document.createElement("span");
-      addWrap.className = "row-actions lib-add-actions";
-      addWrap.appendChild(addBtn);
-      addWrap.appendChild(playBtn);
-      actions.appendChild(addWrap);
+      actions.appendChild(addBtn);
+      actions.appendChild(playBtn);
 
-      row.appendChild(main);
       row.appendChild(actions);
+      row.appendChild(main);
       el.libraryList.appendChild(row);
     });
   }
@@ -545,7 +544,7 @@
       main.appendChild(sub);
 
       var actions = document.createElement("div");
-      actions.className = "row-actions lib-add-actions";
+      actions.className = "row-actions row-actions-pl lib-add-actions";
 
       var addBtn = document.createElement("button");
       addBtn.className = "btn btn-sm";
@@ -593,8 +592,8 @@
       actions.appendChild(playBtn);
       actions.appendChild(delBtn);
 
-      row.appendChild(main);
       row.appendChild(actions);
+      row.appendChild(main);
       el.libraryList.appendChild(row);
     });
   }
@@ -630,22 +629,13 @@
       title.className = "row-title";
       title.textContent = (idx + 1) + ". " + songLabel(song);
 
-      var sub = document.createElement("div");
-      sub.className = "row-sub";
-      sub.textContent = songSub(song);
+      var sub = buildSongSub(song);
 
       main.appendChild(title);
       main.appendChild(sub);
 
       var actions = document.createElement("div");
-      actions.className = "row-actions";
-
-      if (song.duration > 0) {
-        var dur = document.createElement("span");
-        dur.className = "row-dur";
-        dur.textContent = fmtTime(song.duration);
-        actions.appendChild(dur);
-      }
+      actions.className = "row-actions row-actions-pl lib-add-actions";
 
       var addBtn = document.createElement("button");
       addBtn.className = "btn btn-sm";
@@ -682,15 +672,12 @@
         });
       });
 
-      var actWrap = document.createElement("span");
-      actWrap.className = "row-actions lib-add-actions";
-      actWrap.appendChild(addBtn);
-      actWrap.appendChild(playBtn);
-      actWrap.appendChild(delBtn);
-      actions.appendChild(actWrap);
+      actions.appendChild(addBtn);
+      actions.appendChild(playBtn);
+      actions.appendChild(delBtn);
 
-      row.appendChild(main);
       row.appendChild(actions);
+      row.appendChild(main);
       el.libraryList.appendChild(row);
     });
   }

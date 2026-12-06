@@ -464,12 +464,13 @@ body.spectator .lib-file-main {
 .list-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 10px;
   padding: 9px 10px;
   border-radius: 6px;
   background: var(--panel-alt);
   border: 1px solid transparent;
+  min-width: 0;
 }
 
 .list-row.active {
@@ -481,6 +482,7 @@ body.spectator .lib-file-main {
   min-width: 0;
   flex: 1;
   cursor: pointer;
+  text-align: left;
 }
 
 .row-title {
@@ -499,18 +501,50 @@ body.spectator .lib-file-main {
   white-space: nowrap;
 }
 
+.row-sub-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  overflow: visible;
+}
+
+.row-sub-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .row-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px;
   flex-shrink: 0;
+}
+
+.row-actions .btn {
+  white-space: nowrap;
+}
+
+.row-actions-queue {
+  min-width: 6.2rem;
+}
+
+.row-actions-lib {
+  min-width: 8rem;
+}
+
+.row-actions-pl {
+  min-width: 10rem;
 }
 
 .row-dur {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.78rem;
   color: var(--muted);
-  margin-right: 4px;
+  flex-shrink: 0;
 }
 
 .empty-msg {
@@ -604,4 +638,45 @@ body.spectator .lib-file-main {
   border-radius: 4px;
   background: var(--bg);
   cursor: pointer;
+}
+
+@media (max-width: 600px) {
+  .app {
+    padding: 10px;
+    gap: 12px;
+  }
+
+  .panel {
+    padding: 12px;
+  }
+
+  .list-row {
+    padding: 8px;
+    gap: 8px;
+  }
+
+  .row-actions .btn-sm {
+    padding: 5px 7px;
+    font-size: 0.76rem;
+  }
+
+  .row-actions-queue {
+    min-width: 5.2rem;
+  }
+
+  .row-actions-lib {
+    min-width: 7rem;
+  }
+
+  .row-actions-pl {
+    min-width: 8.8rem;
+  }
+
+  .row-title {
+    white-space: normal;
+    overflow-wrap: break-word;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
 }
