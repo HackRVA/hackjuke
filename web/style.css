@@ -547,6 +547,19 @@ body.spectator .lib-file-main {
   flex-shrink: 0;
 }
 
+.list-section-header {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  padding: 4px 2px 2px;
+}
+
+.list-section-header:not(:first-child) {
+  margin-top: 6px;
+}
+
 .empty-msg {
   color: var(--muted);
   font-size: 0.9rem;

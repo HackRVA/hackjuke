@@ -78,7 +78,7 @@ Read endpoints (`GET`, `Cache-Control: no-store`):
 - `GET /api/status` — MPD connection state, `can_control` boolean, playback status, and current track
 - `GET /api/queue` — Current playback queue
 - `GET /api/browse?path=<dir>` — Subdirectories and files in MPD directory
-- `GET /api/search?q=<query>` — Case-insensitive tag/file search (`search any`)
+- `GET /api/search?q=<query>` — Case-insensitive tag/file search returning matching albums/folders (`directories`) and tracks (`files`)
 - `GET /api/playlists` — Saved MPD playlists
 - `GET /api/playlists/tracks?name=<name>` — Tracks in a saved playlist
 

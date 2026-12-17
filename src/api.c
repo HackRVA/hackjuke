@@ -268,7 +268,12 @@ static void handle_search(mpd_client_t *mpd, const http_req_t *req, http_res_t *
     sb_reset(&res->body);
     sb_append(&res->body, "{\"ok\":true,\"query\":");
     sb_append_json_str(&res->body, q);
-    sb_append(&res->body, ",\"files\":[");
+    sb_append(&res->body, ",\"directories\":[");
+    for (size_t i = 0; i < list.dir_count; i++) {
+        if (i > 0) sb_append(&res->body, ",");
+        sb_append_json_str(&res->body, list.dirs[i]);
+    }
+    sb_append(&res->body, "],\"files\":[");
     for (size_t i = 0; i < list.song_count; i++) {
         if (i > 0) sb_append(&res->body, ",");
         append_song_json(&res->body, &list.songs[i]);

@@ -1,11 +1,13 @@
 #define _POSIX_C_SOURCE 200809L
 #include "mpd.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <netdb.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/types.h>
@@ -67,18 +69,53 @@ static int list_push_song(mpd_list_t *list, const mpd_song_t *song) {
     return 0;
 }
 
-static int list_push_dir(mpd_list_t *list, const char *dir) {
+static char *dup_slice(const char *s, size_t len) {
+    char *p = malloc(len + 1);
+    if (!p) return NULL;
+    memcpy(p, s, len);
+    p[len] = '\0';
+    return p;
+}
+
+static int list_append_dir_owned(mpd_list_t *list, char *copy) {
+    if (!copy) return -1;
     if (list->dir_count == list->dir_cap) {
         size_t new_cap = list->dir_cap ? list->dir_cap * 2 : 16;
         char **p = realloc(list->dirs, new_cap * sizeof(*p));
-        if (!p) return -1;
+        if (!p) {
+            free(copy);
+            return -1;
+        }
         list->dirs = p;
         list->dir_cap = new_cap;
     }
-    char *copy = xstrdup(dir);
-    if (!copy) return -1;
     list->dirs[list->dir_count++] = copy;
     return 0;
+}
+
+static int list_push_dir(mpd_list_t *list, const char *dir) {
+    return list_append_dir_owned(list, xstrdup(dir));
+}
+
+static int list_contains_dir(const mpd_list_t *list, const char *dir, size_t dir_len) {
+    for (size_t i = list->dir_count; i > 0; i--) {
+        const char *existing = list->dirs[i - 1];
+        if (existing && strlen(existing) == dir_len && memcmp(existing, dir, dir_len) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int list_push_dir_slice(mpd_list_t *list, const char *dir, size_t dir_len,
+                               size_t max_items) {
+    if (dir_len == 0 || list_contains_dir(list, dir, dir_len)) {
+        return 0;
+    }
+    if (max_items > 0 && list->dir_count >= max_items) {
+        return 0;
+    }
+    return list_append_dir_owned(list, dup_slice(dir, dir_len));
 }
 
 int mpd_escape_arg(strbuf_t *sb, const char *arg) {
@@ -403,14 +440,6 @@ static int parse_kv_line(const char *line, size_t len, const char **key_out,
 static int key_eq(const char *k, size_t klen, const char *lit) {
     size_t l = strlen(lit);
     return klen == l && memcmp(k, lit, l) == 0;
-}
-
-static char *dup_slice(const char *s, size_t len) {
-    char *p = malloc(len + 1);
-    if (!p) return NULL;
-    memcpy(p, s, len);
-    p[len] = '\0';
-    return p;
 }
 
 void mpd_parse_status(const char *resp, mpd_status_t *st) {
@@ -790,12 +819,227 @@ static int list_contains_file(const mpd_list_t *list, const char *file) {
     return 0;
 }
 
+static int contains_icase(const char *haystack, size_t hlen,
+                          const char *needle, size_t nlen) {
+    if (nlen == 0 || nlen > hlen) {
+        return 0;
+    }
+    for (size_t i = 0; i <= hlen - nlen; i++) {
+        size_t j = 0;
+        while (j < nlen &&
+               tolower((unsigned char)haystack[i + j]) ==
+               tolower((unsigned char)needle[j])) {
+            j++;
+        }
+        if (j == nlen) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int cmp_dir_ptr(const void *a, const void *b) {
+    const char *sa = *(const char *const *)a;
+    const char *sb = *(const char *const *)b;
+    int r = strcasecmp(sa, sb);
+    return r != 0 ? r : strcmp(sa, sb);
+}
+
+static int collect_matching_dirs(mpd_list_t *list, const char *rec_file,
+                                 size_t rec_file_len, const char *query,
+                                 size_t qlen, int query_has_slash,
+                                 int has_album, int album_matches,
+                                 int has_album_artist, int album_artist_matches,
+                                 int artist_matches, size_t max_items) {
+    size_t parent_len = 0;
+    for (size_t i = rec_file_len; i > 0; i--) {
+        if (rec_file[i - 1] == '/') {
+            parent_len = i - 1;
+            break;
+        }
+    }
+    if (parent_len == 0) {
+        return 0;
+    }
+
+    size_t seg_start = 0;
+    for (size_t i = 0; i <= parent_len; i++) {
+        if (rec_file[i] == '/') {
+            size_t seg_end = i;
+            if (seg_end > seg_start) {
+                int matched = 0;
+                if (!query_has_slash) {
+                    matched = contains_icase(rec_file + seg_start,
+                                             seg_end - seg_start, query, qlen);
+                } else {
+                    size_t prefix_len = seg_start > 0 ? seg_start - 1 : 0;
+                    matched = contains_icase(rec_file, seg_end, query, qlen) &&
+                              !contains_icase(rec_file, prefix_len, query, qlen);
+                }
+                if (matched) {
+                    if (list_push_dir_slice(list, rec_file, seg_end, max_items) != 0) {
+                        return -1;
+                    }
+                }
+            }
+            seg_start = i + 1;
+        }
+    }
+
+    if (album_matches ||
+        (has_album && (album_artist_matches || (!has_album_artist && artist_matches)))) {
+        if (list_push_dir_slice(list, rec_file, parent_len, max_items) != 0) {
+            return -1;
+        }
+    }
+
+    return 0;
+}
+
+typedef struct {
+    const char *rec_file;
+    size_t rec_file_len;
+    int have_song;
+    mpd_song_t cur;
+    int has_duration;
+    int has_album;
+    int album_matches;
+    int has_album_artist;
+    int album_artist_matches;
+    int artist_matches;
+} search_rec_state_t;
+
+static void search_rec_reset(search_rec_state_t *st) {
+    st->rec_file = NULL;
+    st->rec_file_len = 0;
+    st->have_song = 0;
+    mpd_song_init(&st->cur);
+    st->has_duration = 0;
+    st->has_album = 0;
+    st->album_matches = 0;
+    st->has_album_artist = 0;
+    st->album_artist_matches = 0;
+    st->artist_matches = 0;
+}
+
+static int flush_search_record(search_rec_state_t *st, mpd_list_t *list,
+                               const char *query, size_t qlen,
+                               int query_has_slash, size_t max_items) {
+    int rc = 0;
+    if (st->rec_file && st->rec_file_len > 0 &&
+        (max_items == 0 || list->dir_count < max_items)) {
+        if (collect_matching_dirs(list, st->rec_file, st->rec_file_len,
+                                  query, qlen, query_has_slash,
+                                  st->has_album, st->album_matches,
+                                  st->has_album_artist, st->album_artist_matches,
+                                  st->artist_matches, max_items) != 0) {
+            rc = -1;
+        }
+    }
+
+    if (st->have_song && st->cur.file) {
+        if (rc == 0 && (max_items == 0 || list->song_count < max_items) &&
+            !list_contains_file(list, st->cur.file)) {
+            if (list_push_song(list, &st->cur) != 0) {
+                mpd_song_free(&st->cur);
+                rc = -1;
+            } else {
+                mpd_song_init(&st->cur);
+            }
+        } else {
+            mpd_song_free(&st->cur);
+        }
+    } else {
+        mpd_song_free(&st->cur);
+    }
+
+    search_rec_reset(st);
+    return rc;
+}
+
+int mpd_merge_search_response(const char *resp, const char *query,
+                              mpd_list_t *list, size_t max_items) {
+    if (!resp || !query || !*query) {
+        return 0;
+    }
+
+    size_t qlen = strlen(query);
+    int query_has_slash = memchr(query, '/', qlen) != NULL;
+
+    search_rec_state_t st;
+    search_rec_reset(&st);
+    int rc = 0;
+
+    const char *p = resp;
+    while (*p) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        const char *k, *v;
+        size_t klen, vlen;
+        if (parse_kv_line(p, len, &k, &klen, &v, &vlen)) {
+            if (key_eq(k, klen, "file")) {
+                if (flush_search_record(&st, list, query, qlen,
+                                        query_has_slash, max_items) != 0) {
+                    rc = -1;
+                    break;
+                }
+                st.rec_file = v;
+                st.rec_file_len = vlen;
+                if (max_items == 0 || list->song_count < max_items) {
+                    st.cur.file = dup_slice(v, vlen);
+                    if (!st.cur.file) {
+                        rc = -1;
+                        break;
+                    }
+                    st.have_song = 1;
+                }
+            } else if (key_eq(k, klen, "directory") || key_eq(k, klen, "playlist")) {
+                if (flush_search_record(&st, list, query, qlen,
+                                        query_has_slash, max_items) != 0) {
+                    rc = -1;
+                    break;
+                }
+            } else if (st.rec_file != NULL) {
+                if (st.have_song) {
+                    apply_song_field(&st.cur, &st.has_duration, k, klen, v, vlen);
+                }
+                if (key_eq(k, klen, "Album")) {
+                    if (vlen > 0) st.has_album = 1;
+                    if (contains_icase(v, vlen, query, qlen)) st.album_matches = 1;
+                } else if (key_eq(k, klen, "AlbumArtist")) {
+                    if (vlen > 0) st.has_album_artist = 1;
+                    if (contains_icase(v, vlen, query, qlen)) st.album_artist_matches = 1;
+                } else if (key_eq(k, klen, "Artist")) {
+                    if (contains_icase(v, vlen, query, qlen)) st.artist_matches = 1;
+                }
+            }
+        }
+        if (!nl) break;
+        p = nl + 1;
+    }
+
+    if (rc == 0) {
+        if (flush_search_record(&st, list, query, qlen,
+                                query_has_slash, max_items) != 0) {
+            rc = -1;
+        }
+    } else {
+        mpd_song_free(&st.cur);
+    }
+
+    if (rc == 0 && list->dir_count > 1) {
+        qsort(list->dirs, list->dir_count, sizeof(list->dirs[0]), cmp_dir_ptr);
+    }
+    return rc;
+}
+
 int mpd_search(mpd_client_t *c, const char *query, mpd_list_t *list,
                size_t max_items, char *err, size_t err_sz) {
     if (!query || !*query) {
         set_err(err, err_sz, "search query must not be empty");
         return -2;
     }
+    mpd_list_init(list);
 
     strbuf_t cmd_any, cmd_file;
     sb_init(&cmd_any);
@@ -814,31 +1058,21 @@ int mpd_search(mpd_client_t *c, const char *query, mpd_list_t *list,
     pthread_mutex_lock(&c->lock);
     int rc = mpd_exec_locked(c, cmd_any.data, &resp, err, err_sz);
     if (rc == 0) {
-        if (mpd_parse_song_list(resp.data ? resp.data : "", list, max_items) != 0) {
+        if (mpd_merge_search_response(resp.data ? resp.data : "", query, list, max_items) != 0) {
+            mpd_list_free(list);
             set_err(err, err_sz, "out of memory parsing search results");
             rc = -1;
         }
     }
-    if (rc == 0 && (max_items == 0 || list->song_count < max_items)) {
+    if (rc == 0 &&
+        (max_items == 0 || list->song_count < max_items || list->dir_count < max_items)) {
         int rc2 = mpd_exec_locked(c, cmd_file.data, &resp, err, err_sz);
         if (rc2 == 0) {
-            mpd_list_t extra;
-            if (mpd_parse_song_list(resp.data ? resp.data : "", &extra, max_items) != 0) {
+            if (mpd_merge_search_response(resp.data ? resp.data : "", query,
+                                          list, max_items) != 0) {
+                mpd_list_free(list);
                 set_err(err, err_sz, "out of memory parsing search results");
                 rc = -1;
-            } else {
-                for (size_t i = 0; i < extra.song_count; i++) {
-                    if (max_items > 0 && list->song_count >= max_items) break;
-                    if (!list_contains_file(list, extra.songs[i].file)) {
-                        if (list_push_song(list, &extra.songs[i]) != 0) {
-                            set_err(err, err_sz, "out of memory merging search results");
-                            rc = -1;
-                            break;
-                        }
-                        mpd_song_init(&extra.songs[i]);
-                    }
-                }
-                mpd_list_free(&extra);
             }
         }
     }

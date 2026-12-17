@@ -96,6 +96,8 @@ void mpd_parse_song(const char *resp, mpd_song_t *song);
 int mpd_parse_song_list(const char *resp, mpd_list_t *list, size_t max_items);
 int mpd_parse_lsinfo(const char *resp, mpd_list_t *list, size_t max_items);
 int mpd_parse_playlists(const char *resp, mpd_playlists_t *pl);
+int mpd_merge_search_response(const char *resp, const char *query,
+                              mpd_list_t *list, size_t max_items);
 
 /* High-level thread-safe MPD API wrappers.
  * Return codes: 0 = OK, 1 = MPD ACK, -1 = connection/I/O error, -2 = invalid argument.

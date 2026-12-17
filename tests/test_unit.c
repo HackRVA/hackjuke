@@ -386,6 +386,137 @@ static void test_mpd_parse_playlists(void) {
     mpd_playlists_free(&pl);
 }
 
+static void test_mpd_search_merge(void) {
+    mpd_list_t list;
+
+    /* 1. Case-insensitive folder basename match */
+    mpd_list_init(&list);
+    assert(mpd_merge_search_response(
+               "file: Pink Floyd/Dark Side of the Moon/01.flac\nTitle: Speak\n",
+               "dark side", &list, 0) == 0);
+    assert(list.dir_count == 1);
+    assert(strcmp(list.dirs[0], "Pink Floyd/Dark Side of the Moon") == 0);
+    assert(list.song_count == 1);
+    mpd_list_free(&list);
+
+    /* 2. Parent folder match does not flood child folders */
+    mpd_list_init(&list);
+    assert(mpd_merge_search_response(
+               "file: Rock/80s/Synthwave/01.flac\nTitle: Grid\n",
+               "rock", &list, 0) == 0);
+    assert(list.dir_count == 1);
+    assert(strcmp(list.dirs[0], "Rock") == 0);
+    mpd_list_free(&list);
+
+    /* 3. Multiple segments matching basename */
+    mpd_list_init(&list);
+    assert(mpd_merge_search_response(
+               "file: Rock/Rock Opera/01.flac\nTitle: Overture\n",
+               "rock", &list, 0) == 0);
+    assert(list.dir_count == 2);
+    assert(strcmp(list.dirs[0], "Rock") == 0);
+    assert(strcmp(list.dirs[1], "Rock/Rock Opera") == 0);
+    mpd_list_free(&list);
+
+    /* 4. Query containing '/' */
+    mpd_list_init(&list);
+    assert(mpd_merge_search_response(
+               "file: Rock/80s/Synthwave/01.flac\nTitle: Grid\n",
+               "rock/80s", &list, 0) == 0);
+    assert(list.dir_count == 1);
+    assert(strcmp(list.dirs[0], "Rock/80s") == 0);
+    mpd_list_free(&list);
+
+    /* 5. Album tag match when folder name does not match */
+    mpd_list_init(&list);
+    assert(mpd_merge_search_response(
+               "file: Compilations/misc_dir/01.mp3\nAlbum: Hackerspace Anthems\n",
+               "anthems", &list, 0) == 0);
+    assert(list.dir_count == 1);
+    assert(strcmp(list.dirs[0], "Compilations/misc_dir") == 0);
+    mpd_list_free(&list);
+
+    /* 6. Artist match when Album is set and AlbumArtist is absent */
+    mpd_list_init(&list);
+    assert(mpd_merge_search_response(
+               "file: Albums/DSOTM/01.flac\nArtist: Pink Floyd\nAlbum: Dark Side\n",
+               "pink floyd", &list, 0) == 0);
+    assert(list.dir_count == 1);
+    assert(strcmp(list.dirs[0], "Albums/DSOTM") == 0);
+    mpd_list_free(&list);
+
+    /* 7. Compilation with AlbumArtist: Various Artists */
+    const char *comp_raw =
+        "file: Compilations/80s Hits/01.mp3\n"
+        "Artist: a-ha\n"
+        "AlbumArtist: Various Artists\n"
+        "Album: Best of the 80s\n"
+        "Title: Take On Me\n";
+    mpd_list_init(&list);
+    assert(mpd_merge_search_response(comp_raw, "a-ha", &list, 0) == 0);
+    assert(list.dir_count == 0);
+    assert(list.song_count == 1);
+    mpd_list_free(&list);
+
+    mpd_list_init(&list);
+    assert(mpd_merge_search_response(comp_raw, "various", &list, 0) == 0);
+    assert(list.dir_count == 1);
+    assert(strcmp(list.dirs[0], "Compilations/80s Hits") == 0);
+    mpd_list_free(&list);
+
+    /* 8. Track-title-only match yields 0 dirs and 1 song */
+    mpd_list_init(&list);
+    assert(mpd_merge_search_response(
+               "file: Pink Floyd/Dark Side of the Moon/04.flac\nTitle: Time\n",
+               "time", &list, 0) == 0);
+    assert(list.dir_count == 0);
+    assert(list.song_count == 1);
+    mpd_list_free(&list);
+
+    /* 9. Root-level file with matching Album tag never emits "" */
+    mpd_list_init(&list);
+    assert(mpd_merge_search_response(
+               "file: track.mp3\nAlbum: Root Album\n",
+               "root", &list, 0) == 0);
+    assert(list.dir_count == 0);
+    assert(list.song_count == 1);
+    mpd_list_free(&list);
+
+    /* 10. Merging two responses deduplicates and sorts dirs case-insensitively */
+    mpd_list_init(&list);
+    assert(mpd_merge_search_response(
+               "file: zebra/best/01.mp3\nAlbum: Best\n"
+               "file: Alpha/best/01.mp3\nAlbum: Best\n",
+               "best", &list, 0) == 0);
+    assert(mpd_merge_search_response(
+               "file: Alpha/best/01.mp3\nAlbum: Best\n"
+               "file: beta/best/02.mp3\nTitle: Best Song\n",
+               "best", &list, 0) == 0);
+    assert(list.song_count == 3);
+    assert(list.dir_count == 3);
+    assert(strcmp(list.dirs[0], "Alpha/best") == 0);
+    assert(strcmp(list.dirs[1], "beta/best") == 0);
+    assert(strcmp(list.dirs[2], "zebra/best") == 0);
+    mpd_list_free(&list);
+
+    /* 11. max_items cap: songs capped, dirs beyond song cap still collected, dirs capped */
+    const char *cap_raw =
+        "file: Artists/One/01.mp3\nTitle: Match 1\n"
+        "file: Artists/Two/01.mp3\nTitle: Match 2\n"
+        "file: MatchDirA/01.mp3\nTitle: T3\n"
+        "file: MatchDirB/01.mp3\nTitle: T4\n"
+        "file: MatchDirC/01.mp3\nTitle: T5\n";
+    mpd_list_init(&list);
+    assert(mpd_merge_search_response(cap_raw, "match", &list, 2) == 0);
+    assert(list.song_count == 2);
+    assert(strcmp(list.songs[0].file, "Artists/One/01.mp3") == 0);
+    assert(strcmp(list.songs[1].file, "Artists/Two/01.mp3") == 0);
+    assert(list.dir_count == 2);
+    assert(strcmp(list.dirs[0], "MatchDirA") == 0);
+    assert(strcmp(list.dirs[1], "MatchDirB") == 0);
+    mpd_list_free(&list);
+}
+
 int main(void) {
     test_strbuf();
     test_json_str();
@@ -397,6 +528,7 @@ int main(void) {
     test_net_cidr_and_proxy();
     test_net_host_and_origin();
     test_mpd_parse_playlists();
+    test_mpd_search_merge();
     printf("All unit tests passed!\n");
     return 0;
 }

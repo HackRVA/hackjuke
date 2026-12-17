@@ -138,6 +138,16 @@ python3 - "$SEARCH_JSON" <<'PY'
 import json, sys
 d = json.loads(sys.argv[1])
 assert d["ok"] is True
+assert d["directories"] == []
+assert any(f["file"] == "sub/track_beta.wav" for f in d["files"])
+PY
+
+SEARCH_DIR_JSON="$(curl -sf "$BASE_URL/api/search?q=SUB")"
+python3 - "$SEARCH_DIR_JSON" <<'PY'
+import json, sys
+d = json.loads(sys.argv[1])
+assert d["ok"] is True
+assert "sub" in d["directories"]
 assert any(f["file"] == "sub/track_beta.wav" for f in d["files"])
 PY
 

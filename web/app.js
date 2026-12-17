@@ -409,9 +409,16 @@
     if ((!dirs || dirs.length === 0) && (!files || files.length === 0)) {
       var empty = document.createElement("div");
       empty.className = "empty-msg";
-      empty.textContent = state.searchQuery ? "No matching tracks found." : "Directory is empty.";
+      empty.textContent = state.searchQuery ? "No matching albums or tracks found." : "Directory is empty.";
       el.libraryList.appendChild(empty);
       return;
+    }
+
+    if (state.searchQuery && dirs && dirs.length > 0) {
+      var dirHdr = document.createElement("div");
+      dirHdr.className = "list-section-header";
+      dirHdr.textContent = "Albums / Folders (" + dirs.length + ")";
+      el.libraryList.appendChild(dirHdr);
     }
 
     (dirs || []).forEach(function (dirPath) {
@@ -453,6 +460,13 @@
       row.appendChild(main);
       el.libraryList.appendChild(row);
     });
+
+    if (state.searchQuery && files && files.length > 0) {
+      var fileHdr = document.createElement("div");
+      fileHdr.className = "list-section-header";
+      fileHdr.textContent = "Tracks (" + files.length + ")";
+      el.libraryList.appendChild(fileHdr);
+    }
 
     (files || []).forEach(function (song) {
       var row = document.createElement("div");
@@ -738,7 +752,8 @@
     }
     try {
       var data = await apiGet("/api/search?q=" + encodeURIComponent(query));
-      renderLibrary([], data.files);
+      if (state.searchQuery !== query || state.rightTab !== "browse") return;
+      renderLibrary(data.directories || [], data.files || []);
     } catch (err) {
       toast("Search failed: " + err.message, true);
     }
